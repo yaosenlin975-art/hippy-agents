@@ -46,9 +46,8 @@ docs/errors.txt
 docs/logcat.txt
 gradle-8.5-bin.zip
 gradle.properties
-/gradle
-gradlew
-gradlew.bat
+# Gradle Wrapper 纳入版本库（gradlew / gradlew.bat / gradle/wrapper/*），保证本机与 CI 可复现构建
+# local.properties 仍忽略（含本机 SDK 路径）
 docs/design.md.bak
 /docs/researchs
 docs/RELEASE_NOTES.md

@@ -115,7 +115,7 @@ class PRootEngine(
      *
      * PRoot 只是 ptrace 追踪器：仅 destroyForcibly() 只能杀掉 PRoot 本体，
      * 容器内通过 `&`/nohup 启动的后台进程（如 sshd -D ... &）会变成孤儿
-     * 继续运行、泄漏资源。因此先沿 /proc/<pid>/task/*/children 递归收集
+     * 继续运行、泄漏资源。因此先沿 /proc/<pid>/task/<tid>/children 递归收集
      * 全部后代 PID 并逐个 SIGKILL，最后再强杀根进程本身。
      */
     fun destroy() {
@@ -125,15 +125,55 @@ class PRootEngine(
             return
         }
         Timber.i("PRootEngine: destroying ${snapshot.size} live process(es)")
+        // Android 的 java.lang.Process 不提供 pid()（android-35 的 android.jar 已确认），
+        // 因此改为从 /proc 反查本 App 下由 PRoot 拉起的直接子进程 PID。
+        val prootPids = findProotChildPids()
         snapshot.forEach { process ->
             try {
-                killProcessTree(process.pid())
                 process.destroyForcibly()
             } catch (e: Exception) {
                 Timber.w(e, "PRootEngine: failed to destroy process")
             }
         }
+        prootPids.forEach { pid ->
+            try {
+                killProcessTree(pid)
+            } catch (e: Exception) {
+                Timber.w(e, "PRootEngine: failed to kill process tree pid=$pid")
+            }
+        }
         liveProcesses.clear()
+    }
+
+    /**
+     * 从 /proc 反查本 App 下 cmdline 指向 PRoot 二进制的直接子进程 PID。
+     * 无对应子进程（或非 Linux 环境）时返回空集合，destroy() 退化为仅强杀跟踪对象。
+     */
+    private fun findProotChildPids(): List<Int> {
+        val prootPath = try {
+            context.prootBinary.absolutePath
+        } catch (e: Exception) {
+            ""
+        }
+        if (prootPath.isEmpty()) return emptyList()
+        val pids = mutableListOf<Int>()
+        File("/proc/self/task").listFiles()?.forEach { task ->
+            val content = try {
+                File(task, "children").readText()
+            } catch (e: Exception) {
+                ""
+            }
+            content.trim().split(' ').forEach { token ->
+                val pid = token.toIntOrNull() ?: return@forEach
+                val cmdline = try {
+                    File("/proc/$pid/cmdline").readText()
+                } catch (e: Exception) {
+                    ""
+                }
+                if (cmdline.startsWith(prootPath) && pid !in pids) pids += pid
+            }
+        }
+        return pids
     }
 
     /**
