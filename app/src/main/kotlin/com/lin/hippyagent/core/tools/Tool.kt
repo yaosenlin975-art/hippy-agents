@@ -564,6 +564,6 @@ class ToolRegistry {
         )
     }
 
-    fun hasTool(name: String): Boolean = name in tools
+    fun hasTool(name: String): Boolean = tools.containsKey(name)
 }
 
