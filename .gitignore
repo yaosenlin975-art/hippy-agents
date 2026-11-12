@@ -60,5 +60,13 @@ docs/RELEASE_NOTES.md
 /.agent_context
 /.multica
 /.qwen
+
+# AgentBoard 运行期产物（snapshot/ 知识快照已跟踪，保留不忽略）
+/.agentboard/claims/
+/.agentboard/ocr-preview.json
+/.agentboard/agentboard.db*
+
+# 本地运行日志与临时产出
+/.logs/
 AGENTS.md
 description.md
