@@ -56,8 +56,18 @@ class ContextManager(
         val usageRatio: Float,
         val messagesToCompress: List<SessionMessage>,
         val messagesToKeep: List<SessionMessage>,
-        val prunedMessages: List<SessionMessage>
+        val prunedMessages: List<SessionMessage>,
+        /** 连续两次检查仍超阈值：已跳过本轮压缩，交由机械截断兜底 */
+        val compactStuck: Boolean = false
     )
+
+    private val compactionStateLock = Any()
+    private var consecutiveCompactionChecks = 0
+
+    /** 压缩是否已被判定为「压不下去」，供调用方观察 */
+    @Volatile
+    var isCompactStuck: Boolean = false
+        private set
 
     /**
      * 执行上下文检查 - 判断是否需要压缩
@@ -103,23 +113,48 @@ class ContextManager(
             Timber.d("Context compaction triggered by: $triggerNames")
         }
 
-        // 7. 确定需要压缩和保留的消息
-        val (toCompress, toKeep) = if (needsCompression) {
+        // 7. 压缩卡死保护：连续两次检查仍超阈值说明压缩没有效果（窗口过小/工具输出过大），
+        //    继续压缩只会反复烧 token，本轮改为跳过，交给机械截断兜底。
+        val stuck = synchronized(compactionStateLock) {
+            if (needsCompression) {
+                consecutiveCompactionChecks++
+                if (consecutiveCompactionChecks >= COMPACT_STUCK_THRESHOLD) {
+                    isCompactStuck = true
+                }
+            } else {
+                consecutiveCompactionChecks = 0
+                isCompactStuck = false
+            }
+            isCompactStuck
+        }
+        val effectiveNeedsCompression = needsCompression && !stuck
+
+        if (stuck && needsCompression) {
+            Timber.w(
+                "Context compaction stuck after %d consecutive checks (pruned=%d, threshold=%d); " +
+                    "skipping compaction this round. Raise the model context window or shrink tool output.",
+                consecutiveCompactionChecks, prunedTokens, effectiveThreshold
+            )
+        }
+
+        // 8. 确定需要压缩和保留的消息
+        val (toCompress, toKeep) = if (effectiveNeedsCompression) {
             splitMessages(prunedMessages, reserveThreshold)
         } else {
             emptyList<SessionMessage>() to prunedMessages
         }
 
-        Timber.d("Context check: total=$totalTokens, pruned=$prunedTokens, threshold=$effectiveThreshold, needsCompression=$needsCompression")
+        Timber.d("Context check: total=$totalTokens, pruned=$prunedTokens, threshold=$effectiveThreshold, needsCompression=$effectiveNeedsCompression, stuck=$stuck")
 
         ContextCheckResult(
-            needsCompression = needsCompression,
+            needsCompression = effectiveNeedsCompression,
             totalTokens = totalTokens,
             maxTokens = effectiveMaxInputLength,
             usageRatio = totalTokens.toFloat() / effectiveMaxInputLength,
             messagesToCompress = toCompress,
             messagesToKeep = toKeep,
-            prunedMessages = prunedMessages
+            prunedMessages = prunedMessages,
+            compactStuck = stuck
         )
     }
 
@@ -525,6 +560,9 @@ ${CompactionSummaryFormat.TEMPLATE}"""
 
         /** 平均每条消息的 token 粗估，用于把消息数阈值折算到 token 预算上 */
         private const val TOKENS_PER_MESSAGE_ESTIMATE = 512
+
+        /** 连续多少次「仍需压缩」判定后认为压缩无效 */
+        private const val COMPACT_STUCK_THRESHOLD = 2
 
         /** 平均每轮对话的 token 粗估（约 4 条消息），用于把轮次阈值折算到 token 预算上 */
         private const val TOKENS_PER_DIALOG_TURN_ESTIMATE = 4096
