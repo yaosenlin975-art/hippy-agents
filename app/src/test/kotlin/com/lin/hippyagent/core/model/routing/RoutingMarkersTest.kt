@@ -17,11 +17,18 @@ class RoutingMarkersTest {
     }
 
     @Test
-    fun `带原因的标记单独出现时当前实现不识别`() {
-        // 现状：detect 先找纯标记 <<<NEEDS_PRO>>>，只有原因形式时返回 NONE（见卡 acaf6e2c-7f1c-454f-88eb-0a5331615ed2）。
+    fun `带原因的标记单独出现时也能识别并带回原因`() {
         val result = NeedsProDetector.detect("<<<NEEDS_PRO: 跨文件重构>>>")
-        assertEquals(NeedsProResult.NONE, result)
-        assertFalse(result.hasMarker)
+        assertTrue(result.hasMarker)
+        val requested = result as NeedsProResult.REQUESTED
+        assertEquals("跨文件重构", requested.reasonText)
+    }
+
+    @Test
+    fun `带原因标记缺少原因文本时仍置 hasMarker`() {
+        val result = NeedsProDetector.detect("<<<NEEDS_PRO: >>>")
+        assertTrue(result.hasMarker)
+        assertNull((result as NeedsProResult.REQUESTED).reasonText)
     }
 
     @Test

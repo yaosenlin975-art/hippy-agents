@@ -1,5 +1,10 @@
 package com.lin.hippyagent.core.model.routing
 
+import com.lin.hippyagent.core.ondevice.EngineState
+import com.lin.hippyagent.core.ondevice.OnDeviceModelManager
+import io.mockk.every
+import io.mockk.mockk
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -69,5 +74,43 @@ class RoutingModelRouterTest {
         val decision = ModelRouter(providerRegistry = null).selectModel("你好", config)
         assertEquals("lite", decision.selectedModel)
         assertFalse(decision.usedFallback)
+    }
+
+    @Test
+    fun `enabled=false 时忽略复杂度强制 heavy 并记录原因`() {
+        val decision = ModelRouter().selectModel("你好", config.copy(enabled = false))
+        assertEquals("pro", decision.selectedModel)
+        assertFalse(decision.usedLightModel)
+        assertTrue(decision.reasons.any { it.contains("enabled=false") })
+    }
+
+    @Test
+    fun `enabled 默认 true 时路由结果与原来一致`() {
+        val decision = ModelRouter().selectModel("你好", config)
+        assertEquals("lite", decision.selectedModel)
+        assertTrue(decision.usedLightModel)
+        assertFalse(decision.reasons.any { it.contains("enabled=false") })
+    }
+
+    @Test
+    fun `enabled=false 且主模型不可用时仍走 fallback`() {
+        val decision = ModelRouter(providerRegistry = registry("fb"))
+            .selectModel("你好", config.copy(enabled = false))
+        assertEquals("fb", decision.selectedModel)
+        assertTrue(decision.usedFallback)
+    }
+
+    @Test
+    fun `enabled=false 时跳过端侧路由并强制 heavy`() = runTest {
+        val onDeviceConfig = config.copy(enabled = false, onDeviceModel = "gemma")
+        val manager = mockk<OnDeviceModelManager>(relaxed = true)
+        every { manager.getEngineState("gemma") } returns EngineState.LOADED
+
+        val decision = ModelRouter(onDeviceModelManager = manager)
+            .selectModelWithOnDevice("你好", onDeviceConfig)
+
+        assertEquals("pro", decision.selectedModel)
+        assertFalse(decision.usedLightModel)
+        assertFalse(decision.reasons.any { it.contains("B2 端侧路由") })
     }
 }

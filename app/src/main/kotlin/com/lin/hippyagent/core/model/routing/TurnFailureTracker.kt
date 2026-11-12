@@ -39,28 +39,22 @@ class TurnFailureTracker(
 }
 
 object NeedsProDetector {
-    private const val MARKER = "<<<NEEDS_PRO>>>"
-    private const val MARKER_WITH_REASON = "<<<NEEDS_PRO:"
+    /** 同时匹配 `<<<NEEDS_PRO>>>` 与 `<<<NEEDS_PRO: 原因>>>`，group(1) 为可选原因。 */
+    private val MARKER_REGEX = Regex("<<<NEEDS_PRO(?::\\s*([^>]*?))?>>>")
 
     fun detect(text: String): NeedsProResult {
-        val markerIndex = text.indexOf(MARKER)
-        if (markerIndex < 0) return NeedsProResult.NONE
+        val matches = MARKER_REGEX.findAll(text).toList()
+        if (matches.isEmpty()) return NeedsProResult.NONE
 
-        val reasonStart = text.indexOf(MARKER_WITH_REASON)
-        if (reasonStart >= 0) {
-            val reasonEnd = text.indexOf(">>>", reasonStart + MARKER_WITH_REASON.length)
-            if (reasonEnd >= 0) {
-                val reason = text.substring(reasonStart + MARKER_WITH_REASON.length, reasonEnd).trim()
-                return NeedsProResult.REQUESTED(reason.ifBlank { null })
-            }
-        }
-        return NeedsProResult.REQUESTED(null)
+        // 优先取第一个带非空原因的出现位置；只有纯标记时 reasonText 为 null。
+        val reason = matches
+            .mapNotNull { it.groupValues[1].trim().ifBlank { null } }
+            .firstOrNull()
+        return NeedsProResult.REQUESTED(reason)
     }
 
     fun stripMarker(text: String): String {
-        var result = text
-        result = result.replace(Regex("<<<NEEDS_PRO(?::\\s*[^>]*?)?>>>"), "")
-        return result.trim()
+        return MARKER_REGEX.replace(text, "").trim()
     }
 }
 

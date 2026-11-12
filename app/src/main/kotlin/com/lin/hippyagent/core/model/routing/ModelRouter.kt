@@ -70,7 +70,16 @@ class ModelRouter(
         val complexity = MessageComplexityExtractor.extract(message, toolCallCount, historyTokenEstimate, hasMultimodal)
 
         // Step 2: Classify
-        val classification = classifier.classify(complexity)
+        val rawClassification = classifier.classify(complexity)
+        // enabled=false：关闭智能路由，忽略复杂度判定，固定走 heavy（保留原始分数与原因便于观测）。
+        val classification = if (config.enabled) {
+            rawClassification
+        } else {
+            rawClassification.copy(
+                level = ComplexityLevel.HEAVY,
+                reasons = rawClassification.reasons + "路由已关闭 (enabled=false)，强制使用 heavy 模型"
+            )
+        }
 
         Timber.d(
             "ModelRouter: score=${classification.score}, level=${classification.level}, " +
@@ -146,6 +155,11 @@ class ModelRouter(
         hasMultimodal: Boolean = false,
         hasTools: Boolean = false
     ): RoutingDecision {
+        // enabled=false：关闭智能路由（含端侧），统一回落到 selectModel 的强制 heavy 分支。
+        if (!config.enabled) {
+            return selectModel(message, config, toolCallCount, historyTokenEstimate, hasMultimodal)
+        }
+
         // 若未配置端侧模型，降级到原有 selectModel
         if (config.onDeviceModel == null) {
             return selectModel(message, config, toolCallCount, historyTokenEstimate, hasMultimodal)
