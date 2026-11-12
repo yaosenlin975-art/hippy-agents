@@ -69,6 +69,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
 import timber.log.Timber
 import com.lin.hippyagent.R
 
@@ -137,6 +138,7 @@ class ChatViewModel(
     }
 
     internal val messageQueue = MessageQueueManager()
+    internal val queuedMessageFlushMutex = Mutex()
     val messageQueueItems: StateFlow<List<QueuedMessage>> = messageQueue.queueItems
     internal val turnConverter = ChatTurnConverter()
     internal var hasDerivedTitle = false

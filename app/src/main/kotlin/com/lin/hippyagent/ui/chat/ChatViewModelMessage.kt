@@ -8,6 +8,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.withLock
 import com.lin.hippyagent.core.agent.Agent
 import com.lin.hippyagent.core.agent.AgentStatus
 import com.lin.hippyagent.core.agent.QueuedMessage
@@ -850,34 +851,38 @@ fun ChatViewModel.sendMessage(content: String, attachedFileUri: String? = null, 
 }
 
 fun ChatViewModel.flushQueuedMessages() {
-    viewModelScope.launch {
-        if (messageQueue.isEmpty()) return@launch
+    deliveryScope.launch {
+        queuedMessageFlushMutex.withLock {
+            if (messageQueue.isEmpty()) return@withLock
 
-        val agent = agentFactory.getAgent(_uiState.value.agentId) ?: return@launch
-        val sessionId = _uiState.value.sessionId
-        val sessionState = agent.state.value.getSessionState(sessionId)
-        if (sessionState.status != AgentStatus.IDLE && sessionState.status != AgentStatus.STOPPED && sessionState.status != AgentStatus.ERROR) return@launch
+            val agent = agentFactory.getAgent(_uiState.value.agentId) ?: return@withLock
+            val sessionId = _uiState.value.sessionId
+            val sessionState = agent.state.value.getSessionState(sessionId)
+            if (sessionState.status != AgentStatus.IDLE &&
+                sessionState.status != AgentStatus.STOPPED &&
+                sessionState.status != AgentStatus.ERROR
+            ) return@withLock
 
-        val queuedMessages = messageQueue.flushAll()
-        if (queuedMessages.isEmpty()) return@launch
+            val queuedMessages = messageQueue.flushAll()
+            if (queuedMessages.isEmpty()) return@withLock
 
-        _uiState.update { it.copy(messageQueueSize = messageQueue.size()) }
+            _uiState.update { it.copy(messageQueueSize = messageQueue.size()) }
 
-        val firstSessionId = queuedMessages.first().sessionId
-        val combinedContent = messageQueue.combineMessages(queuedMessages)
+            val firstSessionId = queuedMessages.first().sessionId
+            val combinedContent = messageQueue.combineMessages(queuedMessages)
 
-        sessionStore.addMessage(firstSessionId, MessageRole.USER, combinedContent)
-            .onSuccess { userMessage ->
-                _uiState.update {
-                    it.copy(turns = it.turns + ChatTurn.UserTurn(
-                        id = userMessage.id,
-                        message = userMessage
-                    ))
+            sessionStore.addMessage(firstSessionId, MessageRole.USER, combinedContent)
+                .onSuccess { userMessage ->
+                    _uiState.update {
+                        it.copy(turns = it.turns + ChatTurn.UserTurn(
+                            id = userMessage.id,
+                            message = userMessage
+                        ))
+                    }
                 }
-            }
 
-        val currentPlanContext = planViewModel?.buildPlanContext()
-        deliverMessage(agent, firstSessionId, combinedContent, currentPlanContext, skipUserMessage = true)
-        deliveryJob = null
+            val currentPlanContext = planViewModel?.buildPlanContext()
+            deliverMessage(agent, firstSessionId, combinedContent, currentPlanContext, skipUserMessage = true)
+        }
     }
 }
