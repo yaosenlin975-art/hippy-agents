@@ -22,7 +22,12 @@ sealed class StreamChunk {
         val maxTokens: Int,
         val beforeTokens: Int = 0
     ) : StreamChunk()
-    data class TaskCompleted(val inputTokens: Long, val outputTokens: Long, val apiCalls: Int) : StreamChunk()
+    data class TaskCompleted(
+        val inputTokens: Long,
+        val outputTokens: Long,
+        val apiCalls: Int,
+        val verdict: com.lin.hippyagent.core.agent.CompletionVerdict = com.lin.hippyagent.core.agent.CompletionVerdict.COMPLETED
+    ) : StreamChunk()
     data object NewIteration : StreamChunk()
 }
 

@@ -103,6 +103,10 @@ internal fun Agent.processMessageStream(
                 }
             }
             var autoContinueExtraCount = 0
+            var turnActivity = TurnActivity()
+            var gateFollowUpUsed = 0
+            var pendingVerdict = CompletionVerdict.COMPLETED
+            val userRequestForGate = messages.lastOrNull { it.role == "user" }?.content.orEmpty()
             val turnFailureTracker = com.lin.hippyagent.core.model.routing.TurnFailureTracker()
             repeat(profile.running.maxIters) { iteration ->
                 if (iteration > 0) {
@@ -281,6 +285,26 @@ internal fun Agent.processMessageStream(
                 }
 
                 if (reusableToolCallList.isEmpty()) {
+                    val gateVerdict = CompletionGate.evaluate(
+                        userRequest = userRequestForGate,
+                        reply = fullContent.toString(),
+                        activity = turnActivity
+                    )
+                    // 执行型门禁：最多补做一次；纯对话轮 verdict=COMPLETED 不拦截
+                    if (CompletionGate.needsFollowUp(gateVerdict) && gateFollowUpUsed < 1) {
+                        gateFollowUpUsed++
+                        val gateReply = fullContent.toString()
+                        sessionStore.addMessage(sessionId, MessageRole.ASSISTANT, reasoningPrefix + gateReply, senderId = profile.agentId)
+                        messages.add(ModelMessage(role = "assistant", content = gateReply))
+                        messages.add(ModelMessage(role = "system", content = CompletionGate.followUpHint(gateVerdict)))
+                        updateSessionState(sessionId) { it.copy(status = AgentStatus.THINKING) }
+                        Timber.d("CompletionGate(stream): $gateVerdict → 补做一次; session=$sessionId")
+                        return@repeat
+                    }
+                    pendingVerdict = gateVerdict
+                    if (CompletionGate.needsFollowUp(gateVerdict)) {
+                        emit(StreamChunk.Content(CompletionGate.notice(gateVerdict)))
+                    }
                     // Auto-continue: nudge model when text-only mid-task
                     if (shouldAutoContinue(fullContent.toString(), autoContinueExtraCount)) {
                         autoContinueExtraCount++
@@ -340,7 +364,7 @@ internal fun Agent.processMessageStream(
                         )
                         channelManager.broadcast(replyMessage, excludeChannel = channelId)
                     }
-                    emit(StreamChunk.TaskCompleted(estimatedInputTokens, estimatedOutputTokens, apiCallCount))
+                    emit(StreamChunk.TaskCompleted(estimatedInputTokens, estimatedOutputTokens, apiCallCount, pendingVerdict))
                     return@flow
                 }
 
@@ -351,7 +375,7 @@ internal fun Agent.processMessageStream(
                     val fullReply = reasoningPrefix + partialReply + exhaustionNotice
                     sessionStore.addMessage(sessionId, MessageRole.ASSISTANT, fullReply, senderId = profile.agentId)
                     emit(StreamChunk.Content(exhaustionNotice))
-                    emit(StreamChunk.TaskCompleted(estimatedInputTokens, estimatedOutputTokens, apiCallCount))
+                    emit(StreamChunk.TaskCompleted(estimatedInputTokens, estimatedOutputTokens, apiCallCount, CompletionVerdict.STEPS_EXHAUSTED))
                     return@flow
                 }
 
@@ -370,6 +394,7 @@ internal fun Agent.processMessageStream(
                     thinkingDurationMs = thinkingDurationMs
                 )
                 escalatedThisTurn = tcResult.escalatedThisTurn
+                turnActivity = turnActivity.plus(tcResult.activity)
                 // 后台补判：tool 调用 > 1 次 → 自动切复杂任务模型 (本轮剩余使用)
                 val sessionToolCount = _state.value.getSessionState(sessionId).toolCallCount
                 if (!escalatedThisTurn && sessionToolCount > 1 && profile.complexModelName.isNotEmpty()) {
@@ -391,7 +416,7 @@ internal fun Agent.processMessageStream(
                 emit(StreamChunk.Content("\n"))
                 updateSessionState(sessionId) { it.copy(status = AgentStatus.THINKING) }
             }
-            emit(StreamChunk.TaskCompleted(estimatedInputTokens, estimatedOutputTokens, apiCallCount))
+            emit(StreamChunk.TaskCompleted(estimatedInputTokens, estimatedOutputTokens, apiCallCount, pendingVerdict))
             runAfterAgent(sessionId, messages)
             afterAgentCalled = true
         } catch (e: OutOfMemoryError) {

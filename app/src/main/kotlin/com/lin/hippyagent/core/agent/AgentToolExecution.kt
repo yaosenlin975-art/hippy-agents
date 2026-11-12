@@ -197,7 +197,15 @@ internal suspend fun Agent.handleToolCalls(
             }.awaitAll()
         }
 
+        var turnActivity = TurnActivity()
         for ((toolCall, toolResult) in toolResults) {
+            turnActivity = turnActivity.plus(
+                classifyToolActivity(
+                    toolName = toolCall.function.name,
+                    argumentsText = toolCall.function.arguments.orEmpty(),
+                    success = toolResult?.success == true
+                )
+            )
             val resultContent = toolResult?.output ?: toolResult?.error ?: ""
             val resultStatus = if (toolResult?.success == true) ToolCallStatus.COMPLETED else ToolCallStatus.FAILED
             if (toolResult?.success == false && resultContent.contains("search text not found", ignoreCase = true)) {
@@ -272,7 +280,7 @@ internal suspend fun Agent.handleToolCalls(
             }
         }
 
-        return ToolCallResult(currentEscalated, shouldReturn = false)
+        return ToolCallResult(currentEscalated, shouldReturn = false, activity = turnActivity)
     }
 
 internal suspend fun Agent.executeToolCall(
@@ -526,7 +534,8 @@ internal fun Agent.checkLoopAndInterrupt(
 
 internal data class ToolCallResult(
         val escalatedThisTurn: Boolean,
-        val shouldReturn: Boolean
+        val shouldReturn: Boolean,
+        val activity: TurnActivity = TurnActivity()
     )
 
 internal sealed class LoopCheckResult {

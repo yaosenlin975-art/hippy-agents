@@ -127,6 +127,8 @@ internal suspend fun Agent.doProcessMessage(
                 }
             }
             var autoContinueExtraCount = 0
+            var turnActivity = TurnActivity()
+            var gateFollowUpUsed = false
             val turnFailureTracker = com.lin.hippyagent.core.model.routing.TurnFailureTracker()
 
             repeat(profile.running.maxIters) { iteration ->
@@ -282,8 +284,23 @@ internal suspend fun Agent.doProcessMessage(
                         Timber.w("Agent ${profile.agentId} declared mode switch → $targetMode (next turn takes effect)")
                         updateSessionState(sessionId) { it.copy(modeOverride = targetMode) }
                     }
+                    val gateVerdict = CompletionGate.evaluate(
+                        userRequest = content,
+                        reply = choice.message.content ?: "",
+                        activity = turnActivity
+                    )
+                    if (CompletionGate.needsFollowUp(gateVerdict) && !gateFollowUpUsed) {
+                        gateFollowUpUsed = true
+                        sessionStore.addMessage(sessionId, MessageRole.ASSISTANT, choice.message.content, senderId = profile.agentId)
+                        messages.add(ModelMessage(role = "assistant", content = choice.message.content ?: ""))
+                        messages.add(ModelMessage(role = "system", content = CompletionGate.followUpHint(gateVerdict)))
+                        Timber.d("CompletionGate: $gateVerdict → 补做一次; session=$sessionId")
+                        return@repeat
+                    }
+                    val gatedContent = (choice.message.content ?: "") +
+                        if (CompletionGate.needsFollowUp(gateVerdict)) CompletionGate.notice(gateVerdict) else ""
                     handleTextReply(
-                        com.lin.hippyagent.core.model.routing.SwitchDeclarationDetector.stripAll(choice.message.content ?: ""),
+                        com.lin.hippyagent.core.model.routing.SwitchDeclarationDetector.stripAll(gatedContent),
                         choice.message.reasoningContent,
                         sessionId,
                         channelId
@@ -306,6 +323,7 @@ internal suspend fun Agent.doProcessMessage(
                         traceId = traceId
                     )
                     escalatedThisTurn = tcResult.escalatedThisTurn
+                    turnActivity = turnActivity.plus(tcResult.activity)
                     // 后台补判：tool 调用 > 1 次 → 自动切复杂任务模型 (本轮剩余使用)
                     val sessionToolCount = _state.value.getSessionState(sessionId).toolCallCount
                     if (!escalatedThisTurn && sessionToolCount > 1 && profile.complexModelName.isNotEmpty()) {
@@ -436,6 +454,9 @@ internal suspend fun Agent.runLoopOnDeviceOnly(
             }
         }
         var autoContinueExtraCount = 0
+        var turnActivity = TurnActivity()
+        var gateFollowUpUsed = false
+        val userRequestForGate = guardedContent
         val turnFailureTracker = com.lin.hippyagent.core.model.routing.TurnFailureTracker()
         val routedModel = stripModelPrefix(onDeviceModel)
 
@@ -538,6 +559,22 @@ internal suspend fun Agent.runLoopOnDeviceOnly(
             }
 
             if (choice.finishReason == "stop" && choice.message.toolCalls.isNullOrEmpty()) {
+                val gateVerdict = CompletionGate.evaluate(
+                    userRequest = userRequestForGate,
+                    reply = choice.message.content ?: "",
+                    activity = turnActivity
+                )
+                // 执行型门禁：无动作/未验证时最多补做一次；纯对话轮 verdict=COMPLETED 不拦截
+                if (CompletionGate.needsFollowUp(gateVerdict) && !gateFollowUpUsed) {
+                    gateFollowUpUsed = true
+                    sessionStore.addMessage(sessionId, MessageRole.ASSISTANT, choice.message.content, senderId = profile.agentId)
+                    messages.add(ModelMessage(role = "assistant", content = choice.message.content ?: ""))
+                    messages.add(ModelMessage(role = "system", content = CompletionGate.followUpHint(gateVerdict)))
+                    Timber.d("CompletionGate: $gateVerdict → 补做一次; session=$sessionId")
+                    return@repeat
+                }
+                val finalContent = (choice.message.content ?: "") +
+                    if (CompletionGate.needsFollowUp(gateVerdict)) CompletionGate.notice(gateVerdict) else ""
                 if (shouldAutoContinue(choice.message.content, autoContinueExtraCount)) {
                     autoContinueExtraCount++
                     val hint = autoContinueSystemHint()
@@ -562,7 +599,7 @@ internal suspend fun Agent.runLoopOnDeviceOnly(
                     return@repeat
                 }
                 handleTextReply(
-                    com.lin.hippyagent.core.model.routing.SwitchDeclarationDetector.stripAll(choice.message.content ?: ""),
+                    com.lin.hippyagent.core.model.routing.SwitchDeclarationDetector.stripAll(finalContent),
                     choice.message.reasoningContent,
                     sessionId,
                     channelId
@@ -584,6 +621,7 @@ internal suspend fun Agent.runLoopOnDeviceOnly(
                     inputGuard = inputGuard,
                     traceId = traceId
                 )
+                turnActivity = turnActivity.plus(tcResult.activity)
                 if (tcResult.shouldReturn) return@runCatching
             } else {
                 val reply = choice.message.content
