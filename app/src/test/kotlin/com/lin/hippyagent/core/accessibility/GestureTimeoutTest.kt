@@ -19,10 +19,10 @@ class GestureTimeoutTest {
 
     @Test
     fun `回调永不返回时按超时判定失败并结束等待`() = runTest {
-        val start = currentTime
+        val start = testScheduler.currentTime
         val result = awaitGestureResult(3_000) { awaitCancellation() }
         assertFalse(result)
-        assertEquals(3_000L, currentTime - start)
+        assertEquals(3_000L, testScheduler.currentTime - start)
     }
 
     @Test
@@ -38,6 +38,6 @@ class GestureTimeoutTest {
             true
         }
         assertFalse(result)
-        assertEquals(500L, currentTime)
+        assertEquals(500L, testScheduler.currentTime)
     }
 }
