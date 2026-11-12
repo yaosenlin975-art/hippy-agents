@@ -188,7 +188,7 @@ class AgentConfigViewModel(
             }
         }
         mdFiles.addAll(agent.coreFiles)
-        return mdFiles.sorted().distinct()
+        mdFiles.sorted().distinct()
     }
 
     /** @deprecated 使用 loadWorkspaceMdFilesSync 替代，已内联到 loadAgent 流程中 */
