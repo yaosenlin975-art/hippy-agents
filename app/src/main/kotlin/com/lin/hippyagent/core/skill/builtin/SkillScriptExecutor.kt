@@ -2,6 +2,7 @@ package com.lin.hippyagent.core.skill.builtin
 
 import android.content.Context
 import com.lin.hippyagent.core.linux.LinuxManager
+import com.lin.hippyagent.core.security.PathGuard
 import timber.log.Timber
 import java.io.File
 
@@ -9,6 +10,9 @@ import java.io.File
  * Executes skill scripts through Linux environment.
  * Skills are installed as .py scripts in hippydata/skills/{skillId}/scripts/
  * This executor runs them via LinuxManager (PRoot container).
+ *
+ * 宿主 skills 目录由 PRootEngine 绑定到容器内的 [CONTAINER_SKILLS_DIR]，
+ * 因此命令行只能出现容器路径；参数一律单引号转义，避免 $()/反引号注入。
  */
 class SkillScriptExecutor(
     private val context: Context,
@@ -28,9 +32,11 @@ class SkillScriptExecutor(
         scriptName: String,
         args: List<String> = emptyList()
     ): Result<String> {
-        val scriptFile = skillsDir.resolve(skillId).resolve("scripts").resolve(scriptName)
-        if (!scriptFile.exists()) {
-            return Result.failure(IllegalStateException("Script not found: ${scriptFile.absolutePath}"))
+        val root = skillsDir.canonicalFile
+        val scriptFile = PathGuard.resolveWithin(root, "$skillId/scripts/$scriptName")
+            ?: return Result.failure(IllegalArgumentException("Invalid script path: $skillId/$scriptName"))
+        if (!scriptFile.isFile) {
+            return Result.failure(IllegalStateException("Script not found: $skillId/$scriptName"))
         }
 
         if (!linuxManager.isReady.value) {
@@ -42,13 +48,9 @@ class SkillScriptExecutor(
             )
         }
 
-        val command = buildString {
-            append("python3 ${scriptFile.absolutePath}")
-            if (args.isNotEmpty()) {
-                append(" ")
-                append(args.joinToString(" ") { "\"${it.replace("\"", "\\\"")}\"" })
-            }
-        }
+        val containerScript = "$CONTAINER_SKILLS_DIR/${scriptFile.relativeTo(root).invariantSeparatorsPath}"
+        val command = (listOf("python3", shellQuote(containerScript)) + args.map(::shellQuote))
+            .joinToString(" ")
 
         Timber.d("Executing skill script: $command")
         val (exitCode, output) = linuxManager.exec(command)
@@ -114,6 +116,13 @@ class SkillScriptExecutor(
 
         return result
     }
+
+    companion object {
+        /** 容器内技能脚本挂载点，与 PRootEngine 的 bind 保持一致 */
+        const val CONTAINER_SKILLS_DIR = "/mnt/skills"
+
+        /** 单引号包裹并转义内部单引号：禁止 $()、反引号、通配符与空白拆分 */
+        internal fun shellQuote(value: String): String =
+            "'" + value.replace("'", "'\\''") + "'"
+    }
 }
-
-

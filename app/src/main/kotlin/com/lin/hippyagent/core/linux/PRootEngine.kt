@@ -6,6 +6,7 @@ import java.io.File
 import java.util.concurrent.CopyOnWriteArraySet
 import com.lin.hippyagent.core.security.PermissionManager
 import com.lin.hippyagent.core.security.ShellPermissionResult
+import com.lin.hippyagent.core.skill.builtin.SkillScriptExecutor
 import kotlinx.coroutines.runBlocking
 
 /**
@@ -239,7 +240,7 @@ class PRootEngine(
         // 添加自定义绑定
         config.binds.forEach { binding ->
             cmd.add("-b")
-            cmd.add(binding.toString())
+            cmd.add("${binding.hostPath}:${binding.containerPath}")
         }
 
         // 执行命令
@@ -320,6 +321,13 @@ class PRootEngine(
         if (sharedDir.exists()) {
             cmd.add("-b")
             cmd.add("${sharedDir.absolutePath}:/mnt/shared")
+        }
+
+        // 绑定技能脚本目录：SkillScriptExecutor 按 /mnt/skills/<skillId>/scripts/... 调用
+        val skillsDir = File(context.filesDir, "skills")
+        if (skillsDir.exists()) {
+            cmd.add("-b")
+            cmd.add("${skillsDir.absolutePath}:${SkillScriptExecutor.CONTAINER_SKILLS_DIR}")
         }
 
         // 确保 DNS 和 hosts 文件存在
