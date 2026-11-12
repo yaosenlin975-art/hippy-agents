@@ -191,18 +191,38 @@ class ContextManager(
      * P1-7: head+tail 截断策略。
      * 保留头部（文件开头/结构信息）和尾部（错误信息/JSON 闭合），
      * 中间用省略标记替代。比纯 tail 截断保留更多有用信息。
+     *
+     * 截断点按 UTF-16 code unit 计算，必须避免切在代理对中间：
+     * 孤立 high/low surrogate 会输出乱码（如 emoji 被拆成两个 �）。
      */
-    private fun headAndTailTruncate(content: String, maxBytes: Int, offloadPath: String? = null): String {
+    internal fun headAndTailTruncate(content: String, maxBytes: Int, offloadPath: String? = null): String {
         if (content.length <= maxBytes) return content
 
         val headBudget = maxOf((maxBytes * 0.7).toInt(), 200)
         val tailBudget = maxOf(maxBytes - headBudget - 20, 200)
 
-        val head = content.take(headBudget)
-        val tail = content.takeLast(tailBudget.coerceAtMost(content.length))
+        val head = safeHead(content, headBudget)
+        val tail = safeTail(content, tailBudget.coerceAtMost(content.length))
 
         val pathHint = offloadPath?.let { "\n完整内容: $it" } ?: ""
         return "$head\n\n...[中间 ${content.length - headBudget - tailBudget} 字符已省略]$pathHint\n\n$tail"
+    }
+
+    /** 头部截断：若截断点前一个 code unit 是 high surrogate，则回退 1 位 */
+    private fun safeHead(text: String, length: Int): String {
+        if (length <= 0) return ""
+        if (length >= text.length) return text
+        val end = if (Character.isHighSurrogate(text[length - 1])) length - 1 else length
+        return text.substring(0, end)
+    }
+
+    /** 尾部截断：若切片起点是 low surrogate，则前进 1 位 */
+    private fun safeTail(text: String, length: Int): String {
+        if (length <= 0) return ""
+        if (length >= text.length) return text
+        val start = text.length - length
+        val safeStart = if (Character.isLowSurrogate(text[start])) start + 1 else start
+        return text.substring(safeStart)
     }
 
     /**
