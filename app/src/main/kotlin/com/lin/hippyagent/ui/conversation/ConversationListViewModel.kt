@@ -17,6 +17,7 @@ import com.lin.hippyagent.core.agent.session.SessionGroupDao
 import com.lin.hippyagent.core.agent.session.SessionStore
 import com.lin.hippyagent.core.agent.session.UnreadSummary
 import com.lin.hippyagent.data.repository.AgentRepository
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -26,6 +27,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.yield
 import timber.log.Timber
 
 @Immutable
@@ -71,7 +73,7 @@ class ConversationListViewModel(
         }
     }
 
-    private val observedAgents = mutableSetOf<String>()
+    private val agentJobs = mutableMapOf<String, Job>()
 
     init {
         prefs.registerOnSharedPreferenceChangeListener(prefsListener)
@@ -92,6 +94,8 @@ class ConversationListViewModel(
     }
 
     override fun onCleared() {
+        agentJobs.values.forEach { it.cancel() }
+        agentJobs.clear()
         super.onCleared()
         prefs.unregisterOnSharedPreferenceChangeListener(prefsListener)
     }
@@ -146,26 +150,28 @@ class ConversationListViewModel(
                         currentAgent = it.currentAgentId?.let { id -> profiles[id] }
                     )
                 }
-                profiles.keys.forEach { agentId ->
-                    if (agentId !in observedAgents) {
-                        observedAgents.add(agentId)
-                        launch {
-                            val agent = agentFactory.getAgent(agentId)
-                            if (agent != null) {
-                                agent.state.collect { agentState ->
-                                    val newSessionStatuses = agentState.sessionStates
-                                        .filter { it.value.status != AgentStatus.IDLE }
-                                        .mapValues { it.value.status }
-                                    _uiState.update {
-                                        it.copy(
-                                            sessionStatuses = it.sessionStatuses - agentState.sessionStates.keys + newSessionStatuses
-                                        )
-                                    }
-                                }
-                            } else {
-                                observedAgents.remove(agentId)
+
+                agentJobs.values.forEach { it.cancel() }
+                agentJobs.clear()
+                // Profile flows update before callers finish reloading/removing the Agent.
+                yield()
+                profiles.forEach { (agentId, _) ->
+                    val job = viewModelScope.launch {
+                        val agent = agentFactory.getAgent(agentId) ?: return@launch
+                        agent.state.collect { agentState ->
+                            val newSessionStatuses = agentState.sessionStates
+                                .filter { it.value.status != AgentStatus.IDLE }
+                                .mapValues { it.value.status }
+                            _uiState.update {
+                                it.copy(
+                                    sessionStatuses = it.sessionStatuses - agentState.sessionStates.keys + newSessionStatuses
+                                )
                             }
                         }
+                    }
+                    agentJobs[agentId] = job
+                    job.invokeOnCompletion {
+                        if (agentJobs[agentId] === job) agentJobs.remove(agentId)
                     }
                 }
             }
