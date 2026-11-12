@@ -54,6 +54,7 @@ docs/RELEASE_NOTES.md
 /docs/superpowers
 /evo-forge
 /references
+/refs/
 
 # Agent runtime state (do not commit)
 /.agent_context
