@@ -112,7 +112,9 @@ private fun SpanNode(
         }
         if (expanded && children.isNotEmpty()) {
             children.forEach { child ->
-                SpanNode(span = child, childrenMap = childrenMap, depth = depth + 1)
+                key(child.id) {
+                    SpanNode(span = child, childrenMap = childrenMap, depth = depth + 1)
+                }
             }
         }
     }

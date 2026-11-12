@@ -303,6 +303,10 @@ private fun ApprovalRow(
     }
 }
 
-private val DETAIL_DATE_FORMAT = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault())
+private val DETAIL_DATE_FORMAT = ThreadLocal.withInitial {
+    SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault())
+}
 
-private fun formatDate(timestamp: Long): String = DETAIL_DATE_FORMAT.format(Date(timestamp))
+private fun formatDate(timestamp: Long): String =
+    (DETAIL_DATE_FORMAT.get() ?: SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()))
+        .format(Date(timestamp))
