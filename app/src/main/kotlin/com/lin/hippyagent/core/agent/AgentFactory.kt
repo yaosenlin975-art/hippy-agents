@@ -3,6 +3,7 @@ package com.lin.hippyagent.core.agent
 import android.content.Context
 import com.lin.hippyagent.core.agent.middleware.ClarificationMiddleware
 import com.lin.hippyagent.core.agent.middleware.DanglingToolCallMiddleware
+import com.lin.hippyagent.core.agent.middleware.HistorySanitizerMiddleware
 import com.lin.hippyagent.core.agent.middleware.MemoryMiddleware
 import com.lin.hippyagent.core.agent.session.SessionStore
 import com.lin.hippyagent.core.channel.ChannelManager
@@ -148,6 +149,8 @@ class AgentFactory(
             }
         }
 
+        // priority=10，先于 DanglingToolCallMiddleware(20) 修复配对，后者因此通常无事可做（行为不变）
+        agent.addMiddleware(HistorySanitizerMiddleware())
         agent.addMiddleware(DanglingToolCallMiddleware())
         agent.addMiddleware(ClarificationMiddleware())
         agent.addMiddleware(MemoryMiddleware())
