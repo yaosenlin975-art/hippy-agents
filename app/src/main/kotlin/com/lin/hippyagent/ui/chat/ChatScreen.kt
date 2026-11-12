@@ -129,6 +129,8 @@ fun ChatScreen(
     modifier: Modifier = Modifier
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val overlayState by viewModel.overlayState.collectAsStateWithLifecycle()
+    val forwardedSessionId by viewModel.forwardedSessionId.collectAsStateWithLifecycle()
     val streamingState by viewModel.streamingState.collectAsStateWithLifecycle()
     val inputState by inputViewModel.uiState.collectAsStateWithLifecycle()
     val listState = rememberLazyListState()
@@ -343,6 +345,13 @@ fun ChatScreen(
     LaunchedEffect(sessionId, agentId) {
         val effectiveSessionId = if (sessionId == "new") "" else sessionId
         sessionState.initialize(effectiveSessionId, agentId)
+    }
+
+    // 转发消息创建新会话后，切到该会话并重新初始化
+    LaunchedEffect(forwardedSessionId) {
+        val target = forwardedSessionId ?: return@LaunchedEffect
+        onNavigateToChat(target, viewModel.uiState.value.agentId)
+        viewModel.consumeForwardedSession()
     }
 
     val view = LocalView.current
@@ -658,6 +667,7 @@ fun ChatScreen(
                     turns = uiState.turns,
                     listState = listState,
                     streamingState = streamingState,
+                    overlay = overlayState,
                     agentStatus = uiState.agentStatus,
                     agentName = uiState.agentName,
                     agentProfiles = agentProfiles,
@@ -691,6 +701,7 @@ fun ChatScreen(
                     onStopTts = { ttsState.stop() },
                     showFreeModelWarning = uiState.showFreeModelWarning,
                     onDismissFreeModelWarning = { viewModel.dismissFreeModelWarning() },
+                    onCancelFreeModelWarning = { viewModel.cancelFreeModelWarning() },
                     onSuppressFreeModelWarning = { viewModel.suppressFreeModelWarning() }
                 )
             }

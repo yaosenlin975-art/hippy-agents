@@ -41,7 +41,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.lin.hippyagent.R
 import com.lin.hippyagent.core.agent.AgentStatus
 import com.lin.hippyagent.core.chat.ChatTurn
@@ -291,6 +290,7 @@ fun ChatTurnList(
     turns: List<ChatTurn>,
     listState: LazyListState,
     streamingState: StreamingState,
+    overlay: ChatOverlayState,
     agentStatus: AgentStatus,
     agentName: String,
     agentProfiles: Map<String, String>,
@@ -314,12 +314,7 @@ fun ChatTurnList(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    val lastAgentTurnId by remember {
-        derivedStateOf { turns.filterIsInstance<ChatTurn.AgentTurn>().lastOrNull()?.id }
-    }
-
-    // 响应式收集 uiState（替代非响应式 .value），用于在 UserTurn 下方渲染 AutoDecisionHint
-    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val lastAgentTurnId = remember(turns) { lastAgentTurnIdOf(turns) }
 
     val turnGroups = remember(turns, isGroupChat) { computeAgentTurnGroups(turns, isGroupChat) }
     val expandedGroups = remember { mutableStateMapOf<String, Boolean>() }
@@ -457,15 +452,15 @@ fun ChatTurnList(
                         onEnterMultiSelect = onEnterMultiSelect
                     )
                     // Auto 决策结果：在触发本次 auto 决策的用户 turn 下显示 hint
-                    val autoDecidedMode = uiState.autoDecidedMode
-                    if (uiState.autoDecidedModeTurnId == turn.id &&
-                        uiState.autoDecidedModeSource == com.lin.hippyagent.core.agent.mode.ModeOrchestrator.ModeSource.AUTO_DECIDED.name &&
+                    val autoDecidedMode = overlay.autoDecidedMode
+                    if (overlay.autoDecidedModeTurnId == turn.id &&
+                        overlay.autoDecidedModeSource == com.lin.hippyagent.core.agent.mode.ModeOrchestrator.ModeSource.AUTO_DECIDED.name &&
                         autoDecidedMode != null && autoDecidedMode.isNotBlank()
                     ) {
                         AutoDecisionHint(
                             decidedMode = autoDecidedMode,
-                            source = uiState.autoDecidedModeSource ?: "",
-                            reasoning = uiState.autoDecidedModeReasoning,
+                            source = overlay.autoDecidedModeSource ?: "",
+                            reasoning = overlay.autoDecidedModeReasoning,
                             onSwitchToManual = { viewModel.selectMode(com.lin.hippyagent.core.skill.AgentMode.CHAT) }
                         )
                     }
@@ -630,12 +625,15 @@ fun ChatTurnList(
                 }
                 is ChatTurn.SystemTurn -> SystemTurnCard(turn = turn)
                 is ChatTurn.PermissionTurn -> {
+                    // 只在点击时读取会话/智能体 id，不订阅整页 uiState
+                    val permissionSessionId = viewModel.uiState.value.sessionId
+                    val permissionAgentId = viewModel.uiState.value.agentId
                     PermissionTurnCard(
                     turn = turn,
-                    onApproveOnce = { permissionViewModel.approvePermissionOnce(uiState.sessionId, uiState.agentId) },
-                    onApproveAlways = { permissionViewModel.approvePermissionAlways(uiState.sessionId, uiState.agentId) },
-                    onDenyOnce = { permissionViewModel.denyPermissionOnce(uiState.sessionId, uiState.agentId) },
-                    onDenyAlways = { permissionViewModel.denyPermissionAlways(uiState.sessionId, uiState.agentId) }
+                    onApproveOnce = { permissionViewModel.approvePermissionOnce(permissionSessionId, permissionAgentId) },
+                    onApproveAlways = { permissionViewModel.approvePermissionAlways(permissionSessionId, permissionAgentId) },
+                    onDenyOnce = { permissionViewModel.denyPermissionOnce(permissionSessionId, permissionAgentId) },
+                    onDenyAlways = { permissionViewModel.denyPermissionAlways(permissionSessionId, permissionAgentId) }
                 )
                 }
                 is ChatTurn.ClarificationTurn -> ClarificationTurnCard(
@@ -667,6 +665,7 @@ fun BoxScope.ChatOverlays(
     onStopTts: () -> Unit,
     showFreeModelWarning: Boolean,
     onDismissFreeModelWarning: () -> Unit,
+    onCancelFreeModelWarning: () -> Unit,
     onSuppressFreeModelWarning: () -> Unit
 ) {
     if (turns.isNotEmpty() && !isAtBottom) {
@@ -703,7 +702,7 @@ fun BoxScope.ChatOverlays(
 
     if (showFreeModelWarning) {
         AlertDialog(
-            onDismissRequest = { onDismissFreeModelWarning() },
+            onDismissRequest = { onCancelFreeModelWarning() },
             title = { Text(stringResource(R.string.chat_privacy_warning_title), fontWeight = FontWeight.Bold) },
             text = {
                 Text(stringResource(R.string.chat_privacy_warning_text))

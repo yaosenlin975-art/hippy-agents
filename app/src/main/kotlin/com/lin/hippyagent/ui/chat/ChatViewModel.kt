@@ -58,12 +58,14 @@ import com.lin.hippyagent.core.stats.StatsManager
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -92,6 +94,19 @@ class ChatViewModel(
 
     internal val _uiState = MutableStateFlow(ChatUiState())
     val uiState: StateFlow<ChatUiState> = _uiState.asStateFlow()
+
+    /** 窄切片：只含消息列表所需字段，整页 uiState 无关变化不会向下游发射 */
+    val overlayState: StateFlow<ChatOverlayState> = overlayStateFlow(_uiState)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ChatOverlayState())
+
+    private val _forwardedSessionId = MutableStateFlow<String?>(null)
+
+    /** 转发消息创建新会话后的一次性导航信号 */
+    val forwardedSessionId: StateFlow<String?> = _forwardedSessionId.asStateFlow()
+
+    fun consumeForwardedSession() {
+        _forwardedSessionId.value = null
+    }
 
     /** 独立streaming 状态流 高频更新只影响此流，不触ChatUiState 重组 */
     internal val _streamingState = MutableStateFlow(StreamingState())
@@ -615,15 +630,21 @@ class ChatViewModel(
             val forwardContent = sb.toString()
             sessionStore.addMessage(newSessionId, MessageRole.USER, forwardContent)
             exitMultiSelectMode()
+            // 读库只做一次：update{} 可能因 CAS 重试重复执行，不能把 IO 放在 lambda 内
+            val forwardedTurns = turnConverter.convertIncremental(
+                sessionStore.getMessages(newSessionId).getOrDefault(emptyList())
+            )
             _uiState.update {
                 it.copy(
                     sessionId = newSessionId,
                     agentId = targetAgentId,
                     sessionPhase = SessionPhase.READY,
                     isLoading = false,
-                    turns = turnConverter.convertIncremental(sessionStore.getMessages(newSessionId).getOrDefault(emptyList()))
+                    turns = forwardedTurns
                 )
             }
+            // 一次性导航信号：界面据此切到新会话
+            _forwardedSessionId.value = newSessionId
             val agent = agentFactory.getAgent(targetAgentId) ?: return@launch
             deliveryJob?.cancel()
             deliveryJob = deliveryScope.launch {

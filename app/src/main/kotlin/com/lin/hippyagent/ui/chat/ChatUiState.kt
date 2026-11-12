@@ -5,6 +5,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import com.lin.hippyagent.core.agent.AgentStatus
 import com.lin.hippyagent.core.agent.session.BadgeLevel
 import com.lin.hippyagent.core.agent.session.Session
@@ -87,3 +90,29 @@ data class StreamingState(
     val streamingThinkingContent: String = "",
     val streamingTurnId: String? = null
 )
+
+/**
+ * 聊天页窄切片：只含消息列表渲染所需的 auto 决策字段。
+ * 整页 ChatUiState 任一字段变化时，该切片不变则下游不发射，避免列表整棵树重组。
+ */
+@Immutable
+data class ChatOverlayState(
+    val autoDecidedMode: String? = null,
+    val autoDecidedModeSource: String? = null,
+    val autoDecidedModeReasoning: String? = null,
+    val autoDecidedModeTurnId: String? = null
+)
+
+internal fun ChatUiState.toOverlayState(): ChatOverlayState = ChatOverlayState(
+    autoDecidedMode = autoDecidedMode,
+    autoDecidedModeSource = autoDecidedModeSource,
+    autoDecidedModeReasoning = autoDecidedModeReasoning,
+    autoDecidedModeTurnId = autoDecidedModeTurnId
+)
+
+internal fun overlayStateFlow(uiState: Flow<ChatUiState>): Flow<ChatOverlayState> =
+    uiState.map { it.toOverlayState() }.distinctUntilChanged()
+
+/** 最后一个 AgentTurn 的 id；turns 追加后必须重算，不能捕获首帧。 */
+internal fun lastAgentTurnIdOf(turns: List<ChatTurn>): String? =
+    turns.filterIsInstance<ChatTurn.AgentTurn>().lastOrNull()?.id

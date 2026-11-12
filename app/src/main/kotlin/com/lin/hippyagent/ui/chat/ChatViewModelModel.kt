@@ -70,6 +70,13 @@ internal fun ChatViewModel.dismissFreeModelWarning() {
     }
 }
 
+/** 取消警告（点空白/返回键）：只关闭对话框并清空待发内容，不发送。 */
+internal fun ChatViewModel.cancelFreeModelWarning() {
+    _uiState.update {
+        it.copy(showFreeModelWarning = false, pendingSendText = null, pendingSendChips = emptyList())
+    }
+}
+
 internal fun ChatViewModel.suppressFreeModelWarning() {
     val prefs = context.getSharedPreferences("free_model_warning", Application.MODE_PRIVATE)
     prefs.edit().putBoolean("suppressed", true).apply()

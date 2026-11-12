@@ -55,6 +55,7 @@ fun GroupChatScreen(
     modifier: Modifier = Modifier
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val overlayState by viewModel.overlayState.collectAsStateWithLifecycle()
     val streamingState by viewModel.streamingState.collectAsStateWithLifecycle()
     val inputState by inputViewModel.uiState.collectAsStateWithLifecycle()
     val listState = androidx.compose.foundation.lazy.rememberLazyListState()
@@ -272,6 +273,7 @@ fun GroupChatScreen(
                     turns = uiState.turns,
                     listState = listState,
                     streamingState = streamingState,
+                    overlay = overlayState,
                     agentStatus = uiState.agentStatus,
                     agentName = uiState.agentName,
                     agentProfiles = agentProfileNames,
@@ -306,6 +308,7 @@ fun GroupChatScreen(
                     onStopTts = { ttsState.stop() },
                     showFreeModelWarning = uiState.showFreeModelWarning,
                     onDismissFreeModelWarning = { viewModel.dismissFreeModelWarning() },
+                    onCancelFreeModelWarning = { viewModel.cancelFreeModelWarning() },
                     onSuppressFreeModelWarning = { viewModel.suppressFreeModelWarning() }
                 )
             }
