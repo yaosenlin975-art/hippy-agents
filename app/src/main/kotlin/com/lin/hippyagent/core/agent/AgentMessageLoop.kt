@@ -78,7 +78,7 @@ internal suspend fun Agent.doProcessMessage(
         var consecutiveValidationFailures = 0
 
         var capturedMessages: MutableList<ModelMessage>? = null
-        return runCatching {
+        val result = runCatching {
             Timber.d("Agent ${profile.agentId} processing message: $content")
 
             // B3：隐私模式检查 — 强制走端侧模型，数据不出设备
@@ -107,8 +107,9 @@ internal suspend fun Agent.doProcessMessage(
             }
             val guardedContent = guardedInput.processedText
 
+            // 断网/上下文不可用：抛异常交给 runCatching 捕获，避免非局部 return 跳过收尾
             val ctx = prepareMessageContext(sessionId, channelId, guardedContent, overrideProviderId, skipUserMessage, systemPromptSuffix, overrideModel, forceEscalate)
-                ?: return Result.failure(NetworkUnavailableException("网络连接不可用，消息已缓存"))
+                ?: throw NetworkUnavailableException("网络连接不可用，消息已缓存")
 
             val effectiveClient = ctx.effectiveClient
             val messages = ctx.messages
@@ -323,16 +324,19 @@ internal suspend fun Agent.doProcessMessage(
                     return@runCatching
                 }
             }
-        }.also { result ->
+        }
+        try {
             piiMasker.clear()
             sessionContexts[sessionId]?.job = null
             val currentState = _state.value.getSessionState(sessionId)
             if (currentState.status == AgentStatus.STOPPED) {
                 updateSessionState(sessionId) { it.copy(isThinking = false) }
             } else {
+                // 断网属于可恢复状态：退出 THINKING 回 IDLE，不标 ERROR
+                val offline = result.exceptionOrNull() is NetworkUnavailableException
                 updateSessionState(sessionId) {
                     it.copy(
-                        status = if (result.isSuccess) AgentStatus.IDLE else AgentStatus.ERROR,
+                        status = if (result.isSuccess || offline) AgentStatus.IDLE else AgentStatus.ERROR,
                         isThinking = false,
                         lastError = if (result.isFailure) result.exceptionOrNull()?.message else it.lastError,
                         messageCount = it.messageCount + 1
@@ -355,8 +359,11 @@ internal suspend fun Agent.doProcessMessage(
                 triggerMemoryExtraction(sessionId)
             }
             runAfterAgent(sessionId, capturedMessages ?: mutableListOf())
+        } finally {
+            // 任何退出路径（断网、取消、异常）都必须清理会话上下文，避免永久 THINKING 与上下文泄漏
             sessionContexts.remove(sessionId)
         }
+        return result
     }
 
 /**
