@@ -24,6 +24,7 @@ class PermissionManager(
 ) {
     private val dataStore = context.permissionDataStore
     private val _tempScopes = java.util.concurrent.CopyOnWriteArrayList<FileScope>()
+    private val _persistentRules = java.util.concurrent.CopyOnWriteArrayList<PermissionRule>()
     private var _autoApproveAll = false
 
     companion object {
@@ -85,6 +86,7 @@ class PermissionManager(
         val FILE_SCOPES_KEY = stringSetPreferencesKey("file_scopes")
         val AUTO_APPROVED_COMMANDS_KEY = stringSetPreferencesKey("auto_approved_commands")
         val AUTO_APPROVE_ALL_KEY = booleanPreferencesKey("auto_approve_all")
+        val PERMISSION_RULES_KEY = stringSetPreferencesKey("permission_rules")
     }
 
     /**
@@ -100,6 +102,10 @@ class PermissionManager(
                 onceApprovedCustomPerms.add(key.name.removePrefix("custom_perm_"))
             }
         }
+        _persistentRules.clear()
+        _persistentRules.addAll(
+            (prefs[PERMISSION_RULES_KEY] ?: emptySet()).mapNotNull { PermissionRuleCodec.decode(it) }
+        )
     }
     
     // ============ 文件系统权限检查 ============
@@ -154,7 +160,28 @@ class PermissionManager(
      * @return ShellPermissionResult
      */
     suspend fun checkShellCommand(command: String): ShellPermissionResult =
-        ShellCommandPolicy.decide(command, _autoApproveAll)
+        ShellCommandPolicy.decide(command, _autoApproveAll, grantedRules = _persistentRules.toList())
+
+    /**
+     * 用户对 shell 命令选择「始终允许」：按「命令前 N 词 *」派生持久 ALLOW 规则。
+     * opaque 命令（命令替换 / heredoc / 未闭合引号 / 动态命令名）不写授权，下次仍需人工确认。
+     * @return 本次新增的规则（空表示解析不可靠，未写入）
+     */
+    suspend fun approveShellCommandAlways(command: String): List<PermissionRule> {
+        val derived = ShellPermissionPlanner.deriveRules(command)
+        if (derived.isEmpty()) return emptyList()
+        val merged = (_persistentRules + derived)
+            .distinctBy { PermissionRuleCodec.encode(it) }
+        dataStore.edit { prefs ->
+            prefs[PERMISSION_RULES_KEY] = merged.map { PermissionRuleCodec.encode(it) }.toSet()
+        }
+        _persistentRules.clear()
+        _persistentRules.addAll(merged)
+        return derived
+    }
+
+    /** 当前持久化的权限规则（只读快照，供 UI / 调试展示）。 */
+    fun persistentRules(): List<PermissionRule> = _persistentRules.toList()
     
     // ============ 授权管理 ============
     
@@ -348,7 +375,8 @@ internal object ShellCommandPolicy {
         autoApproveAll: Boolean,
         blocked: List<String> = PermissionManager.DEFAULT_BLOCKED,
         autoApproved: List<String> = PermissionManager.DEFAULT_AUTO_APPROVED,
-        needsApproval: List<String> = PermissionManager.DEFAULT_NEEDS_APPROVAL
+        needsApproval: List<String> = PermissionManager.DEFAULT_NEEDS_APPROVAL,
+        grantedRules: List<PermissionRule> = emptyList()
     ): ShellPermissionResult {
         val trimmed = command.trim()
         if (trimmed.isEmpty()) return ShellPermissionResult.NEEDS_APPROVAL
@@ -362,6 +390,17 @@ internal object ShellCommandPolicy {
         if (autoApproveAll) return ShellPermissionResult.AUTO_APPROVED
         if (segments.isNotEmpty() && segments.all { segment ->
                 autoApproved.any { pattern -> wholeRegex(pattern).matches(segment) }
+            }
+        ) {
+            return ShellPermissionResult.AUTO_APPROVED
+        }
+        // 用户「始终允许」写入的前缀规则：全部分段都被规则放行才自动批准；
+        // opaque 命令（命令替换 / heredoc / 未闭合引号）不参与规则放行，转人工。
+        val plan = ShellPermissionPlanner.analyze(trimmed)
+        if (!plan.isOpaque && plan.segments.isNotEmpty() &&
+            plan.segments.all { segment ->
+                PermissionRuleEngine.evaluate(PermissionAction.SHELL, segment, grantedRules).effect ==
+                    PermissionEffect.ALLOW
             }
         ) {
             return ShellPermissionResult.AUTO_APPROVED
