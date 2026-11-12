@@ -15,6 +15,7 @@ import com.lin.hippyagent.core.model.ModelCallRequest
 import com.lin.hippyagent.core.model.ModelCallResponse
 import com.lin.hippyagent.core.model.ModelClient
 import com.lin.hippyagent.core.model.ModelMessage
+import com.lin.hippyagent.core.model.routing.AuthErrorClassifier
 import com.lin.hippyagent.core.trace.SpanCollector
 import com.lin.hippyagent.core.trace.SpanContext
 import com.lin.hippyagent.core.trace.SpanType
@@ -316,8 +317,9 @@ internal suspend fun Agent.executeWithFailover(request: ModelCallRequest, client
                 Timber.w("Failover: ${decision.action} - ${decision.reason}")
 
                 when (decision.action) {
-                    FailoverAction.GIVE_UP -> throw failoverError
-                    FailoverAction.SURFACE_TO_USER -> throw failoverError
+                    // 放弃/上交用户时补一条可操作提示，避免用户只看到原始 401/oauth 文本
+                    FailoverAction.GIVE_UP -> throw failoverError.withUserHint()
+                    FailoverAction.SURFACE_TO_USER -> throw failoverError.withUserHint()
                     FailoverAction.COMPRESS_CONTEXT -> {
                         // 反应式恢复：压缩 → 重建消息 → 有限次重试；压缩后仍超预算走机械截断/ stuck
                         val recovered = try {
@@ -464,3 +466,23 @@ internal fun decideFailoverWithRetry(
     error: FailoverError,
     retryCount: Int
 ): FailoverDecision = engine.decide(error, currentRetry = retryCount)
+
+/**
+ * 给最终抛给用户的失败补一条可操作提示（登录过期 / 凭据无效 / 限流 / 网络）。
+ * 分类不到时原样返回，不改变既有错误文本与类型。
+ */
+internal fun FailoverError.withUserHint(): FailoverError {
+    val hint = AuthErrorClassifier.classify(message) ?: return this
+    Timber.w("Failover hint: %s - %s", hint.kind, hint.message)
+    return FailoverError(
+        message = "${message.orEmpty()}\n提示：${hint.message}",
+        reason = reason,
+        provider = provider,
+        model = model,
+        profileId = profileId,
+        httpStatus = httpStatus,
+        code = code,
+        rawError = rawError,
+        cause = cause ?: this
+    )
+}
