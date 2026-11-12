@@ -15,6 +15,9 @@ import com.lin.hippyagent.core.skill.store.provider.MarketProviderInfo
 import com.lin.hippyagent.core.skill.store.provider.MarketSearchError
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -362,23 +365,33 @@ class SkillStoreViewModel(
     }
 
     private fun prefetchDescriptions(skills: List<StoreSkillItem>) {
+        val targets = skills.filter {
+            it.description.isBlank() && !descriptionCache.containsKey(it.identifier)
+        }
+        if (targets.isEmpty()) return
         viewModelScope.launch(Dispatchers.IO) {
-            skills.filter { it.description.isBlank() }.forEach { skill ->
-                if (descriptionCache.containsKey(skill.identifier)) return@forEach
-                val providerKey = providerKeyFor(skill.source)
-                runCatching {
-                    storeService.getDetail(providerKey, skill.identifier).onSuccess { detail ->
-                        if (detail != null) {
-                            descriptionCache[skill.identifier] = detail.description
-                            _uiState.update { state ->
-                                state.copy(
-                                    skills = state.skills.map { if (it.identifier == skill.identifier) it.copy(description = detail.description) else it },
-                                    hotSkills = state.hotSkills.map { if (it.identifier == skill.identifier) it.copy(description = detail.description) else it }
-                                )
-                            }
-                        }
+            // 并发取详情，全部成功后一次性合并写回，避免 n 次全表复制与 n 次发射
+            val resolved = coroutineScope {
+                targets.map { skill ->
+                    async {
+                        val providerKey = providerKeyFor(skill.source)
+                        runCatching {
+                            storeService.getDetail(providerKey, skill.identifier).getOrNull()?.description
+                        }.getOrNull()?.let { skill.identifier to it }
                     }
-                }
+                }.awaitAll()
+            }.filterNotNull().toMap()
+            if (resolved.isEmpty()) return@launch
+            descriptionCache.putAll(resolved)
+            _uiState.update { state ->
+                state.copy(
+                    skills = state.skills.map { item ->
+                        resolved[item.identifier]?.let { item.copy(description = it) } ?: item
+                    },
+                    hotSkills = state.hotSkills.map { item ->
+                        resolved[item.identifier]?.let { item.copy(description = it) } ?: item
+                    }
+                )
             }
         }
     }
