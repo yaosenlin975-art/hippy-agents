@@ -6,6 +6,7 @@ import com.lin.hippyagent.core.context.ContextOverflowRecovery
 import com.lin.hippyagent.core.memory.compaction.IterativeSummaryMerger
 import com.lin.hippyagent.core.model.AuthProfileManager
 import com.lin.hippyagent.core.model.FailoverAction
+import com.lin.hippyagent.core.model.FailoverDecision
 import com.lin.hippyagent.core.model.FailoverEngine
 import com.lin.hippyagent.core.model.FailoverError
 import com.lin.hippyagent.core.model.FailoverReason
@@ -308,8 +309,9 @@ internal suspend fun Agent.executeWithFailover(request: ModelCallRequest, client
             } catch (e: LlmRateLimitException) {
                 throw e // 由 rateLimiter 自行处理
             } catch (e: Exception) {
-                val failoverError = failoverEngine?.classifyError(e) ?: throw e
-                val decision = failoverEngine.decide(failoverError, currentRetry = 0)
+                val engine = failoverEngine ?: throw e
+                val failoverError = engine.classifyError(e)
+                val decision = decideFailoverWithRetry(engine, failoverError, retryCount)
 
                 Timber.w("Failover: ${decision.action} - ${decision.reason}")
 
@@ -452,3 +454,13 @@ internal val AUTO_CONTINUE_HINT_EN = """
 Use the trailing excerpt in <previous-assistant-tail> (if present) plus the conversation to decide in this **reasoning** step: if the user's task still needs tools, emit tool_use now; if it is fully done, reply with a short text only (no tools).
 Do not stop with plans or code fences alone when tools are still needed.</system-hint>
 """.trimIndent()
+
+/**
+ * 把本次真实重试次数交给 FailoverEngine。之前固定传 0，导致 maxRetries 永不触发、
+ * GIVE_UP 分支不可达，熔断/放弃策略形同虚设。
+ */
+internal fun decideFailoverWithRetry(
+    engine: FailoverEngine,
+    error: FailoverError,
+    retryCount: Int
+): FailoverDecision = engine.decide(error, currentRetry = retryCount)

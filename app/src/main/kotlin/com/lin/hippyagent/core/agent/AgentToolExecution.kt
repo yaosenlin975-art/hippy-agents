@@ -113,7 +113,10 @@ internal suspend fun Agent.handleToolCalls(
         turnFailureTracker: com.lin.hippyagent.core.model.routing.TurnFailureTracker,
         thinkingDurationMs: Long = 0L,
         inputGuard: InputGuard? = null,
-        traceId: String? = null
+        traceId: String? = null,
+        iteration: Int = 0,
+        loopDetector: com.lin.hippyagent.core.agent.loop.ToolLoopDetection? = null,
+        isStream: Boolean = false
     ): ToolCallResult {
         val allowedToolNames = toolRegistry.getDefinitionsForAgent(
             agentId = profile.agentId
@@ -198,7 +201,9 @@ internal suspend fun Agent.handleToolCalls(
         }
 
         var turnActivity = TurnActivity()
+        val loopResultText = StringBuilder()
         for ((toolCall, toolResult) in toolResults) {
+            loopResultText.append(toolResult?.output.orEmpty()).append('|')
             turnActivity = turnActivity.plus(
                 classifyToolActivity(
                     toolName = toolCall.function.name,
@@ -280,7 +285,35 @@ internal suspend fun Agent.handleToolCalls(
             }
         }
 
-        return ToolCallResult(currentEscalated, shouldReturn = false, activity = turnActivity)
+        // 执行后用真实结果补判循环：执行前没有结果文本，只能靠工具+参数判定
+        if (loopDetector != null && loopResultText.isNotEmpty()) {
+            val postLoop = checkLoopAndInterrupt(
+                iteration = iteration,
+                loopDetector = loopDetector,
+                turnFailureTracker = turnFailureTracker,
+                toolCallNames = toolCalls.map { it.function.name },
+                textContent = content,
+                toolCallArgsJson = toolCalls.joinToString("|") { it.function.arguments ?: "" },
+                resultText = loopResultText.toString(),
+                isStream = isStream
+            )
+            if (postLoop is LoopCheckResult.Hard) {
+                val notice = "⚠️ 检测到工具调用循环，已中止本轮以避免空转。"
+                sessionStore.addMessage(sessionId, MessageRole.ASSISTANT, notice, senderId = profile.agentId)
+                messages.add(ModelMessage(role = "assistant", content = notice))
+                channelManager.broadcast(
+                    ChannelMessage(content = notice, senderId = profile.agentId, sessionId = sessionId),
+                    excludeChannel = channelId
+                )
+                return ToolCallResult(currentEscalated, shouldReturn = true, activity = turnActivity)
+            }
+        }
+
+        return ToolCallResult(
+            currentEscalated,
+            shouldReturn = false,
+            activity = turnActivity
+        )
     }
 
 internal suspend fun Agent.executeToolCall(
@@ -507,11 +540,20 @@ internal fun Agent.checkLoopAndInterrupt(
         isStream: Boolean = false
     ): LoopCheckResult {
         val tag = if (isStream) "(stream)" else ""
-        val detection = loopDetector.checkAndRecord(
-            toolName = toolCallNames?.firstOrNull() ?: "unknown",
-            paramsJson = toolCallArgsJson,
-            resultText = resultText
-        )
+        val detection = if (resultText.isBlank()) {
+            // 执行前：只按连续相同工具+参数判定，不做熔断
+            loopDetector.checkPreExecution(
+                toolName = toolCallNames?.firstOrNull() ?: "unknown",
+                paramsJson = toolCallArgsJson
+            )
+        } else {
+            // 执行后：用真实结果回填再判，才允许 CRITICAL 熔断
+            loopDetector.recordResult(
+                toolName = toolCallNames?.firstOrNull() ?: "unknown",
+                paramsJson = toolCallArgsJson,
+                resultText = resultText
+            )
+        }
         when (detection.level) {
             com.lin.hippyagent.core.agent.loop.ToolLoopDetection.LoopLevel.WARN -> {
                 Timber.w("Loop warning${tag} for agent ${profile.agentId} at iteration $iteration: ${detection.message}")

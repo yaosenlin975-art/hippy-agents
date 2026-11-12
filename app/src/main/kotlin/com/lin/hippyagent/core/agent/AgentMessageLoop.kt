@@ -320,7 +320,9 @@ internal suspend fun Agent.doProcessMessage(
                         escalatedThisTurn = escalatedThisTurn,
                         turnFailureTracker = turnFailureTracker,
                         inputGuard = inputGuard,
-                        traceId = traceId
+                        traceId = traceId,
+                        iteration = iteration,
+                        loopDetector = loopDetector
                     )
                     escalatedThisTurn = tcResult.escalatedThisTurn
                     turnActivity = turnActivity.plus(tcResult.activity)
@@ -619,7 +621,9 @@ internal suspend fun Agent.runLoopOnDeviceOnly(
                     escalatedThisTurn = false,
                     turnFailureTracker = turnFailureTracker,
                     inputGuard = inputGuard,
-                    traceId = traceId
+                    traceId = traceId,
+                    iteration = iteration,
+                    loopDetector = loopDetector
                 )
                 turnActivity = turnActivity.plus(tcResult.activity)
                 if (tcResult.shouldReturn) return@runCatching

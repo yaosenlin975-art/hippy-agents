@@ -28,12 +28,11 @@ class MessageQueueManager {
     val queueItems: StateFlow<List<QueuedMessage>> = _queueItems.asStateFlow()
 
     private fun publishSnapshot() {
-        if (_queueItems.subscriptionCount.value > 0) {
-            if (lastSnapshotVersion != snapshotVersion) {
-                cachedSnapshot = queue.toList()
-                lastSnapshotVersion = snapshotVersion
-                _queueItems.value = cachedSnapshot
-            }
+        // 不再依赖订阅者数量：晚订阅的 UI 依赖 StateFlow 当前值，必须是最新快照
+        if (lastSnapshotVersion != snapshotVersion) {
+            cachedSnapshot = queue.toList()
+            lastSnapshotVersion = snapshotVersion
+            _queueItems.value = cachedSnapshot
         }
     }
 

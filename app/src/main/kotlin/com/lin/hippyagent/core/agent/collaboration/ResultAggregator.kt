@@ -101,10 +101,17 @@ private fun mergeResults(results: List<AgentResult>): String {
     }
 }
 
-private fun selectBestResult(results: List<AgentResult>): String {
+/**
+ * BEST 的确定性选择：没有质量分数/耗时数据可依据，因此用「内容长度优先、agentId 字典序兜底」，
+ * 保证同一组输入重复聚合得到同一结果（原先取 first()，实际取决于完成顺序，等价于随机）。
+ * 需要真正的质量排序时应引入评分字段，届时替换本函数即可。
+ */
+internal fun selectBestResult(results: List<AgentResult>): String {
     val successful = results.filter { it.success }
     if (successful.isEmpty()) return "No successful results from any agent."
-    val best = successful.first()
+    val best = successful.maxWithOrNull(
+        compareBy<AgentResult> { it.content.length }.thenByDescending { it.agentId }
+    ) ?: successful.first()
     return "Best Result (from ${best.agentId}): ${best.content}"
 }
 

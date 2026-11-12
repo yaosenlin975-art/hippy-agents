@@ -62,12 +62,79 @@ class ToolLoopDetection(
         val resultHash: String
     )
 
+    /** 工具调用的循环签名：tool + 参数 + 结果（结果未知时为 [PENDING_RESULT_HASH]）。 */
+    data class LoopSignature(
+        val toolName: String,
+        val paramsHash: String,
+        val resultHash: String
+    )
+
     data class DetectionResult(
         val level: LoopLevel,
         val pattern: LoopPattern?,
         val message: String,
         val signature: String
     )
+
+    /** 计算循环签名，便于单测与调用方对照。resultText 为 null 表示结果尚未产生。 */
+    fun signature(toolName: String, paramsJson: String, resultText: String?): LoopSignature =
+        LoopSignature(
+            toolName = toolName,
+            paramsHash = sha256(paramsJson),
+            resultHash = resultText?.let { sha256(it.take(500)) } ?: PENDING_RESULT_HASH
+        )
+
+    /**
+     * 执行前判定：只按「连续相同工具+参数」聚合，结果未知时以最近一次已知结果计权，
+     * 因此正常的多步重试（结果在变化）不会被误判成循环；执行前的判定最多到 WARN，不熔断。
+     */
+    fun checkPreExecution(toolName: String, paramsJson: String): DetectionResult {
+        val sig = signature(toolName, paramsJson, null)
+        appendRecord(ToolRecord(toolName, sig.paramsHash, PENDING_RESULT_HASH))
+
+        val lastCompleted = recentRecords.dropLast(1).lastOrNull {
+            it.toolName == toolName && it.paramsHash == sig.paramsHash && it.resultHash != PENDING_RESULT_HASH
+        } ?: return DetectionResult(LoopLevel.NONE, null, "", "")
+        val count = recentRecords.count {
+            it.toolName == toolName &&
+                it.paramsHash == sig.paramsHash &&
+                it.resultHash == lastCompleted.resultHash
+        }
+        if (count >= genericRepeatThreshold) {
+            return report(
+                LoopLevel.WARN,
+                LoopPattern.GENERIC_REPEAT,
+                "工具 $toolName 相同参数相同结果连续 $count 次",
+                "PRE:${toolName}:${sig.paramsHash}:${lastCompleted.resultHash}"
+            )
+        }
+        return DetectionResult(LoopLevel.NONE, null, "", "")
+    }
+
+    /**
+     * 执行后判定：用真实结果文本回填本轮记录，再跑完整检测（可到 CRITICAL 熔断）。
+     */
+    fun recordResult(toolName: String, paramsJson: String, resultText: String): DetectionResult {
+        val sig = signature(toolName, paramsJson, resultText)
+        val pendingIndex = recentRecords.indexOfLast {
+            it.toolName == toolName &&
+                it.paramsHash == sig.paramsHash &&
+                it.resultHash == PENDING_RESULT_HASH
+        }
+        if (pendingIndex >= 0) {
+            recentRecords[pendingIndex] = ToolRecord(toolName, sig.paramsHash, sig.resultHash)
+        } else {
+            appendRecord(ToolRecord(toolName, sig.paramsHash, sig.resultHash))
+        }
+        return detect(ToolRecord(toolName, sig.paramsHash, sig.resultHash))
+    }
+
+    private fun appendRecord(record: ToolRecord) {
+        recentRecords.addLast(record)
+        if (recentRecords.size > windowSize) {
+            recentRecords.removeFirst()
+        }
+    }
 
     /**
      * 检查并记录本轮工具调用.
@@ -77,15 +144,11 @@ class ToolLoopDetection(
      * @param resultText 工具结果文本 (取前 500 字符参与哈希)
      */
     fun checkAndRecord(toolName: String, paramsJson: String, resultText: String): DetectionResult {
-        val paramsHash = sha256(paramsJson)
-        val resultHash = sha256(resultText.take(500))
-        val record = ToolRecord(toolName, paramsHash, resultHash)
+        checkPreExecution(toolName, paramsJson)
+        return recordResult(toolName, paramsJson, resultText)
+    }
 
-        recentRecords.addLast(record)
-        if (recentRecords.size > windowSize) {
-            recentRecords.removeFirst()
-        }
-
+    private fun detect(record: ToolRecord): DetectionResult {
         // 1. global_circuit_breaker (最高优先级, CRITICAL 熔断)
         val circuitBreakerSig = "CB:${record.toolName}:${record.paramsHash}:${record.resultHash}"
         val circuitCount = recentRecords.count {
@@ -97,13 +160,13 @@ class ToolLoopDetection(
             return report(
                 LoopLevel.CRITICAL,
                 LoopPattern.GLOBAL_CIRCUIT_BREAKER,
-                "工具 $toolName 相同参数相同结果连续 $circuitCount 次, 触发熔断",
+                "工具 ${record.toolName} 相同参数相同结果连续 $circuitCount 次, 触发熔断",
                 circuitBreakerSig
             )
         }
 
         // 2. known_poll_no_progress (轮询类工具无进展)
-        if (toolName in knownPollTools) {
+        if (record.toolName in knownPollTools) {
             val pollSig = "POLL:${record.toolName}:${record.paramsHash}:${record.resultHash}"
             val pollCount = recentRecords.count {
                 it.toolName == record.toolName &&
@@ -114,7 +177,7 @@ class ToolLoopDetection(
                 return report(
                     LoopLevel.CRITICAL,
                     LoopPattern.KNOWN_POLL_NO_PROGRESS,
-                    "轮询工具 $toolName 无进展 $pollCount 次",
+                    "轮询工具 ${record.toolName} 无进展 $pollCount 次",
                     pollSig
                 )
             }
@@ -122,7 +185,7 @@ class ToolLoopDetection(
                 return report(
                     LoopLevel.WARN,
                     LoopPattern.KNOWN_POLL_NO_PROGRESS,
-                    "轮询工具 $toolName 无进展 $pollCount 次",
+                    "轮询工具 ${record.toolName} 无进展 $pollCount 次",
                     pollSig
                 )
             }
@@ -142,7 +205,7 @@ class ToolLoopDetection(
             return report(
                 LoopLevel.WARN,
                 LoopPattern.GENERIC_REPEAT,
-                "工具 $toolName 相同参数重复 $repeatCount 次",
+                "工具 ${record.toolName} 相同参数重复 $repeatCount 次",
                 repeatSig
             )
         }
@@ -210,6 +273,9 @@ class ToolLoopDetection(
 
     companion object {
         const val DEFAULT_WINDOW_SIZE = 30
+
+        /** 结果尚未产生时占位用的结果哈希 */
+        const val PENDING_RESULT_HASH = "<pending>"
 
         // MessageDigest 放 companion object (符合 coding.md "正则/常量 → ✅ companion object / 顶层 private val")
         private val md: MessageDigest = MessageDigest.getInstance("SHA-256")

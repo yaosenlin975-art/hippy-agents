@@ -391,7 +391,10 @@ internal fun Agent.processMessageStream(
                     isLastIteration = false,
                     escalatedThisTurn = escalatedThisTurn,
                     turnFailureTracker = turnFailureTracker,
-                    thinkingDurationMs = thinkingDurationMs
+                    thinkingDurationMs = thinkingDurationMs,
+                    iteration = iteration,
+                    loopDetector = loopDetector,
+                    isStream = true
                 )
                 escalatedThisTurn = tcResult.escalatedThisTurn
                 turnActivity = turnActivity.plus(tcResult.activity)
