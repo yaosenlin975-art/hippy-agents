@@ -9,7 +9,7 @@ class SmartPerceptionLayer(
     private val screenshotCapturer: ScreenshotCapturer,
     private val vlmProvider: VlmProvider? = null
 ) {
-    private var lastObserveTimestamp: Long = 0
+    private var lastObserveElapsedMs: Long = 0
 
     suspend fun observe(request: ObserveRequest): UnifiedScreenState {
         val now = System.currentTimeMillis()
@@ -36,8 +36,8 @@ class SmartPerceptionLayer(
 
         val unifiedElements = fuseElements(nodeResult, vlmResult)
 
-        val recentEvents = screenEventBus.getRecentEvents(lastObserveTimestamp)
-        lastObserveTimestamp = now
+        val recentEvents = screenEventBus.getRecentEvents(lastObserveElapsedMs)
+        lastObserveElapsedMs = screenEventBus.currentElapsedMs()
 
         return UnifiedScreenState(
             window = nodeResult.window,

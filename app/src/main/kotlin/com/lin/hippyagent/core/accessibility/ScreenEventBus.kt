@@ -37,26 +37,45 @@ sealed class ScreenEvent {
     ) : ScreenEvent()
 }
 
-class ScreenEventBus {
+class ScreenEventBus(
+    /**
+     * 单调时钟（毫秒）。事件自带的 timestamp 来自 AccessibilityEvent.eventTime（uptimeMillis），
+     * 与墙钟 System.currentTimeMillis() 混用会让裁剪条件恒真、检索恒空，因此这里独立维护单调时间。
+     * 注入以便单测复算，生产默认 elapsedRealtime。
+     */
+    private val elapsedMs: () -> Long = { android.os.SystemClock.elapsedRealtime() }
+) {
+    companion object {
+        private const val RETENTION_MS = 60_000L
+        private const val MAX_BUFFER_SIZE = 200
+    }
+
     private val _events = MutableSharedFlow<ScreenEvent>(extraBufferCapacity = 64)
     val events: SharedFlow<ScreenEvent> = _events.asSharedFlow()
 
-    private val eventBuffer = mutableListOf<ScreenEvent>()
+    private data class BufferedEvent(val event: ScreenEvent, val receivedAtElapsedMs: Long)
+
+    private val eventBuffer = ArrayDeque<BufferedEvent>()
     private val bufferLock = Any()
 
     fun emit(event: ScreenEvent) {
         _events.tryEmit(event)
         synchronized(bufferLock) {
-            eventBuffer.add(event)
-            if (eventBuffer.size > 100) {
-                eventBuffer.removeAll { it.timestamp < System.currentTimeMillis() - 60_000 }
+            val now = elapsedMs()
+            eventBuffer.addLast(BufferedEvent(event, now))
+            eventBuffer.removeAll { now - it.receivedAtElapsedMs > RETENTION_MS }
+            while (eventBuffer.size > MAX_BUFFER_SIZE) {
+                eventBuffer.removeFirst()
             }
         }
     }
 
-    fun getRecentEvents(since: Long): List<ScreenEvent> {
+    /** 当前单调时钟读数，供调用方作为 [getRecentEvents] 的时间基准。 */
+    fun currentElapsedMs(): Long = elapsedMs()
+
+    fun getRecentEvents(sinceElapsedMs: Long): List<ScreenEvent> {
         synchronized(bufferLock) {
-            return eventBuffer.filter { it.timestamp >= since }.toList()
+            return eventBuffer.filter { it.receivedAtElapsedMs >= sinceElapsedMs }.map { it.event }
         }
     }
 
