@@ -15,6 +15,8 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import timber.log.Timber
+import java.io.ByteArrayOutputStream
+import java.io.InputStream
 import java.net.URL
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
@@ -119,12 +121,28 @@ class WebFetchTool(private val context: Context) : Tool() {
                     continue
                 }
 
-                val body = response.body?.string()
-                if (body == null) {
+                val responseBody = response.body
+                if (responseBody == null) {
+                    response.close()
                     return@withContext ToolResult(callId, false, error = "Empty response (HTTP ${response.code})")
                 }
                 if (!response.isSuccessful) {
-                    return@withContext ToolResult(callId, false, error = "HTTP ${response.code}: ${response.message}")
+                    val err = "HTTP ${response.code}: ${response.message}"
+                    responseBody.close()
+                    return@withContext ToolResult(callId, false, error = err)
+                }
+                val declaredLength = responseBody.contentLength()
+                if (declaredLength > MAX_BODY_BYTES) {
+                    responseBody.close()
+                    return@withContext ToolResult(callId, false, error = "响应过大: Content-Length $declaredLength 字节超过 ${MAX_BODY_BYTES} 上限，已中止下载")
+                }
+                // M15：限长读取，超限返回 null；use 保证 body 在任何路径下关闭
+                val body = responseBody.use { rb ->
+                    val charset = rb.contentType()?.charset(Charsets.UTF_8) ?: Charsets.UTF_8
+                    readBodyCapped(rb.byteStream(), charset)
+                }
+                if (body == null) {
+                    return@withContext ToolResult(callId, false, error = "响应过大: 超过 ${MAX_BODY_BYTES} 字节读取上限，已中止下载")
                 }
 
                 val contentType = response.header("Content-Type", "") ?: ""
@@ -270,7 +288,34 @@ class WebFetchTool(private val context: Context) : Tool() {
 
     companion object {
         private const val MAX_OUTPUT = 50_000
+        internal const val MAX_BODY_BYTES = 2 * 1024 * 1024
         private const val DESKTOP_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+
+        /**
+         * M15：响应体限长读取。
+         * - 最多读入 MAX_BODY_BYTES 字节；读满后再探测 1 字节判定是否被截断；
+         * - 超限返回 null（调用方按失败处理），从流最多取 MAX_BODY_BYTES+1 字节，不全量读；
+         * - stream 在任何返回路径下关闭。
+         */
+        internal fun readBodyCapped(stream: InputStream, charset: java.nio.charset.Charset): String? {
+            val buffer = ByteArray(16 * 1024)
+            val out = ByteArrayOutputStream(64 * 1024)
+            var total = 0
+            stream.use { input ->
+                while (total < MAX_BODY_BYTES) {
+                    val read = input.read(buffer, 0, minOf(buffer.size, MAX_BODY_BYTES - total))
+                    if (read < 0) {
+                        return String(out.toByteArray(), charset)
+                    }
+                    total += read
+                    out.write(buffer, 0, read)
+                }
+                if (input.read() != -1) {
+                    return null
+                }
+            }
+            return String(out.toByteArray(), charset)
+        }
         private val HTML_TAG_REGEX = Regex("<[^>]+>")
         private val SCRIPT_STYLE_REGEX = Regex("<(script|style)[^>]*>[\\s\\S]*?</\\1>", RegexOption.IGNORE_CASE)
         private val WHITESPACE_REGEX = Regex("\\s+")

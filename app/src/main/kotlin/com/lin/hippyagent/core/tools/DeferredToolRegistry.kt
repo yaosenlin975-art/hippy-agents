@@ -11,7 +11,12 @@ internal data class DeferredToolEntry(
 
 class DeferredToolRegistry {
     private val entries = mutableListOf<DeferredToolEntry>()
-    private val regexCache = mutableMapOf<String, Regex>()
+
+    // M16：无界 mutableMap 改有界 LRU（访问序，上限 MAX_CACHE_ENTRIES）
+    private val regexCache = object : LinkedHashMap<String, Regex>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Regex>): Boolean =
+            size > MAX_CACHE_ENTRIES
+    }
 
     fun register(definition: ModelToolDefinition) {
         if (entries.any { it.name == definition.name }) return
@@ -35,12 +40,9 @@ class DeferredToolRegistry {
             val required = parts.getOrNull(0)?.lowercase() ?: return emptyList()
             val candidates = entries.filter { required in it.name.lowercase() }
             if (parts.size > 1) {
+                if (!isPatternAllowed(parts[1])) return emptyList()
                 val secondaryRegex = regexCache.getOrPut("score:${parts[1]}") {
-                    try {
-                        Regex(parts[1], RegexOption.IGNORE_CASE)
-                    } catch (_: Exception) {
-                        Regex(Regex.escape(parts[1]), RegexOption.IGNORE_CASE)
-                    }
+                    compileSafely(parts[1])
                 }
                 val ranked = candidates.sortedByDescending { entry ->
                     secondaryRegex.findAll("${entry.name} ${entry.description}").count()
@@ -50,12 +52,9 @@ class DeferredToolRegistry {
             return candidates.take(MAX_RESULTS).map { it.definition }
         }
 
+        if (!isPatternAllowed(query)) return emptyList()
         val regex = regexCache.getOrPut(query) {
-            try {
-                Regex(query, RegexOption.IGNORE_CASE)
-            } catch (_: Exception) {
-                Regex(Regex.escape(query), RegexOption.IGNORE_CASE)
-            }
+            compileSafely(query)
         }
 
         val scored = entries.mapNotNull { entry ->
@@ -75,7 +74,39 @@ class DeferredToolRegistry {
         entries.clear()
     }
 
+    /** 测试观测用：当前缓存条目数 */
+    internal fun cacheSize(): Int = regexCache.size
+
+    /**
+     * M16：LLM 传入的 query 在编译前做守卫——
+     * 模式长度超限或粗判嵌套量词（ReDoS 形态）时拒绝编译，返回 false，调用方返回空结果并记日志。
+     */
+    private fun isPatternAllowed(pattern: String): Boolean {
+        if (pattern.length > MAX_PATTERN_LENGTH) {
+            Timber.w("DeferredToolRegistry: 模式过长(${pattern.length}>$MAX_PATTERN_LENGTH)，拒绝编译: ${pattern.take(64)}")
+            return false
+        }
+        if (NESTED_QUANTIFIER_REGEX.containsMatchIn(pattern)) {
+            Timber.w("DeferredToolRegistry: 粗判嵌套量词（疑似 ReDoS），拒绝编译: $pattern")
+            return false
+        }
+        return true
+    }
+
+    private fun compileSafely(pattern: String): Regex {
+        return try {
+            Regex(pattern, RegexOption.IGNORE_CASE)
+        } catch (_: Exception) {
+            Regex(Regex.escape(pattern), RegexOption.IGNORE_CASE)
+        }
+    }
+
     companion object {
         const val MAX_RESULTS = 5
+        internal const val MAX_PATTERN_LENGTH = 128
+        internal const val MAX_CACHE_ENTRIES = 64
+
+        // 粗判嵌套量词：量词字符(+ * }{n,m})紧邻组结束括号且组本身带量词，如 (a+)+ / (.*)* / (a{2,})*
+        private val NESTED_QUANTIFIER_REGEX = Regex("[+*}]\\)[+*{]")
     }
 }

@@ -13,6 +13,11 @@ import java.io.File
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
+import java.util.Collections
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 @kotlinx.serialization.Serializable
 data class TokenUsageRecord(
@@ -61,9 +66,22 @@ class TokenUsageManager(
     private val _dailyUsage = MutableStateFlow<Map<LocalDate, TokenUsageSummary>>(emptyMap())
     val dailyUsage: Flow<Map<LocalDate, TokenUsageSummary>> = _dailyUsage.asStateFlow()
 
-    private val records = mutableListOf<TokenUsageRecord>()
+    // M17：无锁 ArrayList 改线程安全容器；遍历一律先取快照
+    private val records: MutableList<TokenUsageRecord> =
+        Collections.synchronizedList(mutableListOf<TokenUsageRecord>())
 
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+
+    // M17：持久化去抖——2s 合并写；积压达到阈值立即写；观察计数供测试读数
+    private val persistScheduler = Executors.newSingleThreadScheduledExecutor { runnable ->
+        Thread(runnable, "token-usage-persist").apply { isDaemon = true }
+    }
+    private val persistScheduled = AtomicBoolean(false)
+    private val dirtySincePersist = AtomicInteger(0)
+    internal val persistCount = AtomicInteger(0)
+
+    // M17：阈值路径（caller 线程）与去抖任务可能同时进 persistNow，用锁串行化写盘，避免并发写坏文件
+    private val persistLock = Any()
 
     init {
         // 启动时从文件加载历史记录
@@ -80,11 +98,13 @@ class TokenUsageManager(
             val text = usageFile.readText()
             if (text.isBlank()) return
             val loaded = json.decodeFromString<List<TokenUsageRecord>>(text)
-            records.clear()
-            records.addAll(loaded)
+            synchronized(records) {
+                records.clear()
+                records.addAll(loaded)
+            }
             // 重建 daily summary
-            records.forEach { updateDailySummary(it) }
-            Timber.d("Token usage loaded: ${records.size} records")
+            loaded.forEach { updateDailySummary(it) }
+            Timber.d("Token usage loaded: ${loaded.size} records")
         } catch (e: Exception) {
             Timber.w(e, "Failed to load token usage records")
         }
@@ -114,10 +134,42 @@ class TokenUsageManager(
         records.add(record)
         updateDailySummary(record)
 
-        // 自动持久化 — 每次记录后保存到文件
-        persist()
+        // M17：去抖持久化（替代每次 record 全量落盘）
+        schedulePersist()
 
         Timber.d("Token usage recorded: $providerId/$modelName input=$inputTokens output=$outputTokens cacheR=$cacheReadTokens cacheW=$cacheWriteTokens")
+    }
+
+    private fun schedulePersist() {
+        val pending = dirtySincePersist.incrementAndGet()
+        if (pending >= PERSIST_BATCH_THRESHOLD) {
+            runCatching { persistNow() }
+                .onFailure { Timber.w(it, "Failed to persist token usage") }
+            return
+        }
+        if (persistScheduled.compareAndSet(false, true)) {
+            try {
+                persistScheduler.schedule({
+                    persistScheduled.set(false)
+                    runCatching { persistNow() }
+                        .onFailure { Timber.w(it, "Failed to persist token usage") }
+                }, PERSIST_DEBOUNCE_MS, TimeUnit.MILLISECONDS)
+            } catch (e: java.util.concurrent.RejectedExecutionException) {
+                persistScheduled.set(false)
+            }
+        }
+    }
+
+    private fun persistNow() {
+        synchronized(persistLock) {
+            dirtySincePersist.set(0)
+            val snapshot = synchronized(records) { records.toList() }
+            val usageFile = File(workingDir, "token_usage.json")
+            usageFile.parentFile?.mkdirs()
+            usageFile.writeText(json.encodeToString(snapshot))
+            persistCount.incrementAndGet()
+            Timber.d("Token usage persisted (${snapshot.size} records)")
+        }
     }
 
     private fun updateDailySummary(record: TokenUsageRecord) {
@@ -156,15 +208,16 @@ class TokenUsageManager(
     }
 
     fun getUsage(): TokenUsage {
-        val totalInput = records.sumOf { it.inputTokens.toLong() }
-        val totalOutput = records.sumOf { it.outputTokens.toLong() }
-        val totalCacheRead = records.sumOf { it.cacheReadTokens.toLong() }
-        val totalCacheWrite = records.sumOf { it.cacheWriteTokens.toLong() }
+        val snapshot = synchronized(records) { records.toList() }
+        val totalInput = snapshot.sumOf { it.inputTokens.toLong() }
+        val totalOutput = snapshot.sumOf { it.outputTokens.toLong() }
+        val totalCacheRead = snapshot.sumOf { it.cacheReadTokens.toLong() }
+        val totalCacheWrite = snapshot.sumOf { it.cacheWriteTokens.toLong() }
         return TokenUsage(
             inputTokens = totalInput,
             outputTokens = totalOutput,
             totalTokens = totalInput + totalOutput,
-            apiCalls = records.size.toLong(),
+            apiCalls = snapshot.size.toLong(),
             cacheReadTokens = totalCacheRead,
             cacheWriteTokens = totalCacheWrite
         )
@@ -174,7 +227,7 @@ class TokenUsageManager(
         startDate: LocalDate,
         endDate: LocalDate
     ): TokenUsageSummary = withContext(Dispatchers.IO) {
-        val filteredRecords = records.filter { record ->
+        val filteredRecords = synchronized(records) { records.toList() }.filter { record ->
             val date = Instant.ofEpochMilli(record.timestamp)
                 .atZone(ZoneId.systemDefault())
                 .toLocalDate()
@@ -208,11 +261,9 @@ class TokenUsageManager(
         )
     }
 
+    /** 外部触发的立即持久化（保留既有 suspend 契约；当前主流程改走去抖） */
     suspend fun persist() = withContext(Dispatchers.IO) {
-        val usageFile = File(workingDir, "token_usage.json")
-        usageFile.parentFile?.mkdirs()
-        usageFile.writeText(json.encodeToString(records))
-        Timber.d("Token usage persisted")
+        persistNow()
     }
 
     fun getSummary(
@@ -220,7 +271,7 @@ class TokenUsageManager(
         startDate: LocalDate? = null,
         endDate: LocalDate? = null
     ): TokenUsageSummary {
-        val filtered = records.filter { record ->
+        val filtered = synchronized(records) { records.toList() }.filter { record ->
             if (agentId != null && record.agentId != agentId) return@filter false
             if (startDate != null || endDate != null) {
                 val date = Instant.ofEpochMilli(record.timestamp)
@@ -277,7 +328,7 @@ class TokenUsageManager(
             .takeWhile { !it.isAfter(endDate) }
             .toList()
 
-        val filtered = records.filter { record ->
+        val filtered = synchronized(records) { records.toList() }.filter { record ->
             if (agentId != null && record.agentId != agentId) return@filter false
             val date = Instant.ofEpochMilli(record.timestamp).atZone(zoneId).toLocalDate()
             date in startDate..endDate
@@ -299,6 +350,11 @@ class TokenUsageManager(
             outputTokens = dateRange.map { com.lin.hippyagent.core.stats.TrendPoint(it.toString(), outputByDate[it] ?: 0L) },
             llmCalls = dateRange.map { com.lin.hippyagent.core.stats.TrendPoint(it.toString(), callsByDate[it] ?: 0L) }
         )
+    }
+
+    companion object {
+        internal const val PERSIST_DEBOUNCE_MS = 2_000L
+        internal const val PERSIST_BATCH_THRESHOLD = 64
     }
 }
 
