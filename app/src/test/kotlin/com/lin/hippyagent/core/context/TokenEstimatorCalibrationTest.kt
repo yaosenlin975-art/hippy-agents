@@ -26,8 +26,10 @@ class TokenEstimatorCalibrationTest {
     @Test
     fun `chinese estimate is no longer below byte divisor result by huge margin`() {
         val text = "上下文压缩触发阈值校准"
-        // 旧实现：21 字节 / 4 ≈ 5 tokens；新实现至少按 10 个码点计
-        assertEquals(10, estimator.count(text))
+        val runeCount = text.codePointCount(0, text.length)
+        // 旧实现：33 字节 / 4 ≈ 8 tokens；新实现按码点下限至少 11
+        assertEquals(runeCount, estimator.count(text))
+        assertTrue("中文不应再被低估到码点以下", estimator.count(text) >= runeCount)
     }
 
     @Test
