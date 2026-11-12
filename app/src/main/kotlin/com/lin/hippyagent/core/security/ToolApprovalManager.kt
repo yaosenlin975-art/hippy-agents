@@ -94,11 +94,7 @@ class ToolApprovalManager(
             val a = runCatching { ApprovalAction.valueOf(it.action) }.getOrNull()
             if (a == ApprovalAction.ALLOW_ALWAYS || a == ApprovalAction.DENY_ALWAYS) return a
         }
-        val toolKey = ruleKeyForTool(toolName)
-        ruleDao.getByKey(toolKey)?.let {
-            val a = runCatching { ApprovalAction.valueOf(it.action) }.getOrNull()
-            if (a == ApprovalAction.ALLOW_ALWAYS || a == ApprovalAction.DENY_ALWAYS) return a
-        }
+        // 不再按 toolName|* 通配放行：一次 ALLOW_ALWAYS 只对当次参数组合生效
         return null
     }
 
@@ -214,24 +210,13 @@ class ToolApprovalManager(
 
     private suspend fun saveRule(toolName: String, arguments: Map<String, Any>, action: ApprovalAction) {
         val exactKey = ruleKey(toolName, arguments)
-        val toolKey = ruleKeyForTool(toolName)
-        val now = System.currentTimeMillis()
         ruleDao.insert(
             ToolApprovalRule(
                 key = exactKey,
                 action = action.name,
                 toolName = toolName,
                 argHash = arguments.hashCode().toString(),
-                createdAt = now
-            )
-        )
-        ruleDao.insert(
-            ToolApprovalRule(
-                key = toolKey,
-                action = action.name,
-                toolName = toolName,
-                argHash = "*",
-                createdAt = now
+                createdAt = System.currentTimeMillis()
             )
         )
         Timber.i("Approval rule saved: tool=$toolName action=$action")
@@ -249,6 +234,19 @@ class ToolApprovalManager(
     suspend fun removeRule(key: String) {
         ruleDao.deleteByKey(key)
         Timber.i("Approval rule removed: key=$key")
+    }
+
+    /**
+     * 清理历史遗留的 toolName|* 通配规则（旧版本 saveRule 写过，命中即全工具放行）。
+     * 返回删除条数；幂等，可在设置页加载时调用。
+     */
+    suspend fun purgeLegacyWildcardRules(): Int {
+        val legacy = ruleDao.getAll().filter { it.argHash == "*" || it.key.endsWith("|*") }
+        legacy.forEach { ruleDao.deleteByKey(it.key) }
+        if (legacy.isNotEmpty()) {
+            Timber.i("Removed ${legacy.size} legacy wildcard approval rules")
+        }
+        return legacy.size
     }
 
     suspend fun clearAllRules() {

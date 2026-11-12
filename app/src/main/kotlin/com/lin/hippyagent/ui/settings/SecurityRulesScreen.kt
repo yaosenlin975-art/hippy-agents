@@ -57,7 +57,10 @@ class SecurityRulesViewModel(
     val rules: StateFlow<List<ApprovalRule>> = _rules.asStateFlow()
 
     init {
-        viewModelScope.launch { refreshRules() }
+        viewModelScope.launch {
+            approvalManager.purgeLegacyWildcardRules()
+            refreshRules()
+        }
     }
 
     private suspend fun refreshRules() {

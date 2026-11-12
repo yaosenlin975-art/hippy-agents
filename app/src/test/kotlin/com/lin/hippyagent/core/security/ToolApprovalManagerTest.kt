@@ -10,6 +10,7 @@ import com.lin.hippyagent.core.agent.task.TaskStep
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.mockk
+import io.mockk.slot
 import kotlinx.coroutines.async
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
@@ -83,12 +84,13 @@ class ToolApprovalManagerTest {
     }
 
     @Test
-    fun checkRule_toolLevelMatch_returnsAction() = runTest {
+    fun checkRule_ignoresLegacyWildcardRule() = runTest {
         val f = Fixture()
         coEvery { f.ruleDao.getByKey("read_file|*") } returns
             ToolApprovalRule("read_file|*", "DENY_ALWAYS", "read_file", "*")
         val action = f.manager.checkRule("read_file", mapOf("path" to "/b"))
-        assertEquals(ApprovalAction.DENY_ALWAYS, action)
+        assertNull(action)
+        coVerify(exactly = 0) { f.ruleDao.getByKey("read_file|*") }
     }
 
     @Test
@@ -110,8 +112,8 @@ class ToolApprovalManagerTest {
     @Test
     fun requestApproval_existingAllowAlways_returnsImmediately() = runTest {
         val f = Fixture()
-        coEvery { f.ruleDao.getByKey(any()) } returns
-            ToolApprovalRule("read_file|*", "ALLOW_ALWAYS", "read_file", "*")
+        coEvery { f.ruleDao.getByKey("read_file|path=/a") } returns
+            ToolApprovalRule("read_file|path=/a", "ALLOW_ALWAYS", "read_file", "hash")
         val action = f.manager.requestApproval("read_file", mapOf("path" to "/a"), RiskLevel.HIGH, emptyList(), null, "agent-1")
         assertEquals(ApprovalAction.ALLOW_ALWAYS, action)
         coVerify(exactly = 0) { f.taskDao.insert(any()) }
@@ -120,10 +122,20 @@ class ToolApprovalManagerTest {
     @Test
     fun requestApproval_existingDenyAlways_returnsImmediately() = runTest {
         val f = Fixture()
-        coEvery { f.ruleDao.getByKey(any()) } returns
-            ToolApprovalRule("read_file|*", "DENY_ALWAYS", "read_file", "*")
+        coEvery { f.ruleDao.getByKey("read_file|path=/a") } returns
+            ToolApprovalRule("read_file|path=/a", "DENY_ALWAYS", "read_file", "hash")
         val action = f.manager.requestApproval("read_file", mapOf("path" to "/a"), RiskLevel.HIGH, emptyList(), null, "agent-1")
         assertEquals(ApprovalAction.DENY_ALWAYS, action)
+    }
+
+    @Test
+    fun requestApproval_allowAlwaysRuleDoesNotCoverOtherArguments() = runTest {
+        val f = Fixture()
+        coEvery { f.ruleDao.getByKey("read_file|path=/a") } returns
+            ToolApprovalRule("read_file|path=/a", "ALLOW_ALWAYS", "read_file", "hash")
+
+        assertEquals(ApprovalAction.ALLOW_ALWAYS, f.manager.checkRule("read_file", mapOf("path" to "/a")))
+        assertNull(f.manager.checkRule("read_file", mapOf("path" to "/b")))
     }
 
     @Test
@@ -176,16 +188,19 @@ class ToolApprovalManagerTest {
     }
 
     @Test
-    fun resolveApproval_allowAlways_savesRules() = runTest {
+    fun resolveApproval_allowAlways_savesOnlyExactArguments() = runTest {
         val f = Fixture()
         coEvery { f.service.approve(any()) } returns Unit
-        coEvery { f.ruleDao.insert(any()) } returns Unit
+        val saved = slot<ToolApprovalRule>()
+        coEvery { f.ruleDao.insert(capture(saved)) } returns Unit
         val deferred = async { f.manager.requestApproval("read_file", mapOf("path" to "/a"), RiskLevel.HIGH, emptyList(), null, "a1") }
         runCurrent()
         f.manager.resolveApproval(f.manager.pendingApprovals.value.first().requestId, ApprovalAction.ALLOW_ALWAYS)
         deferred.await()
-        coVerify(exactly = 2) { f.ruleDao.insert(any()) }
+        coVerify(exactly = 1) { f.ruleDao.insert(any()) }
         coVerify(exactly = 1) { f.service.approve(any()) }
+        assertEquals("read_file|path=/a", saved.captured.key)
+        assertFalse(saved.captured.argHash == "*")
     }
 
     @Test
@@ -239,5 +254,23 @@ class ToolApprovalManagerTest {
         f.manager.clearAllRules()
         coVerify { f.ruleDao.deleteByKey("k1") }
         coVerify { f.ruleDao.clearAll() }
+    }
+
+    @Test
+    fun purgeLegacyWildcardRules_removesOnlyWildcards() = runTest {
+        val f = Fixture()
+        coEvery { f.ruleDao.getAll() } returns listOf(
+            ToolApprovalRule("read_file|*", "ALLOW_ALWAYS", "read_file", "*"),
+            ToolApprovalRule("shell|*", "DENY_ALWAYS", "shell", "*"),
+            ToolApprovalRule("read_file|path=/a", "ALLOW_ALWAYS", "read_file", "hash")
+        )
+        coEvery { f.ruleDao.deleteByKey(any()) } returns Unit
+
+        val removed = f.manager.purgeLegacyWildcardRules()
+
+        assertEquals(2, removed)
+        coVerify { f.ruleDao.deleteByKey("read_file|*") }
+        coVerify { f.ruleDao.deleteByKey("shell|*") }
+        coVerify(exactly = 0) { f.ruleDao.deleteByKey("read_file|path=/a") }
     }
 }
