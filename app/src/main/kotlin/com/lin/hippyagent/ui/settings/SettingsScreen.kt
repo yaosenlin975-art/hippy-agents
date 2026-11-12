@@ -158,8 +158,7 @@ fun SettingsScreen(
         viewModel.refreshSettings()
     }
 
-    val groups = remember {
-        listOf(
+    val groups = listOf(
             SettingsGroup(R.string.settings_frequent, Icons.Default.Bolt, listOf(
                 SettingsItem(Icons.Default.Store, R.string.settings_skill_store, context.getString(R.string.settings_skill_store_desc), R.string.settings_skill_store),
                 SettingsItem(Icons.Default.Dns, R.string.model_provider, context.getString(R.string.settings_model_provider_desc_new), R.string.model_provider),
@@ -191,8 +190,7 @@ fun SettingsScreen(
                 SettingsItem(Icons.Default.Info, R.string.about, context.getString(R.string.settings_version_format, uiState.appVersion), R.string.about),
                 SettingsItem(Icons.Default.BugReport, R.string.debug_info, context.getString(R.string.settings_debug_info_desc_new), R.string.debug_info),
             )),
-        )
-    }
+    )
 
     fun onClick(key: Int) {
         when (key) {
@@ -310,8 +308,11 @@ fun SettingsScreen(
                         if (uiState.agents.size > 1) {
                             val idx = uiState.agents.indexOfFirst { it.agentId == deletedId }
                             val nextIdx = if (idx > 0) idx - 1 else (idx + 1).coerceAtMost(uiState.agents.size - 1)
-                            if (nextIdx != idx) {
-                                currentAgentId = uiState.agents[nextIdx].agentId
+                            if (nextIdx != idx && nextIdx in uiState.agents.indices) {
+                                val nextId = uiState.agents[nextIdx].agentId
+                                currentAgentId = nextId
+                                com.lin.hippyagent.core.agent.AgentSelectionHolder.setCurrentAgent(nextId)
+                                onAgentSwitched(nextId)
                             }
                         }
                         viewModel.refreshAgents()
