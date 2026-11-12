@@ -28,6 +28,9 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import android.widget.Toast
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -219,7 +222,11 @@ fun AppNavigation(
                 val sessionId = backStackEntry.arguments?.getString("sessionId") ?: ""
                 val agentId = backStackEntry.arguments?.getString("agentId") ?: ""
 
-                if (agentId == "group") {
+                if (agentId == GROUP_PSEUDO_AGENT_ID) {
+                    // 群聊用伪 agentId 占位；进入不写全局选择，退出恢复进入前的真实选择
+                    val previousAgentId = remember {
+                        com.lin.hippyagent.core.agent.AgentSelectionHolder.currentAgentId.value
+                    }
                     val groupChatVm: com.lin.hippyagent.ui.chat.ChatViewModel = org.koin.androidx.compose.koinViewModel()
                     val groupPermVm: com.lin.hippyagent.ui.chat.PermissionViewModel = org.koin.androidx.compose.koinViewModel()
                     val groupPlanVm: com.lin.hippyagent.ui.chat.PlanViewModel = org.koin.androidx.compose.koinViewModel()
@@ -232,7 +239,9 @@ fun AppNavigation(
                         agentId = agentId,
                         onBackClick = {
                             groupChatVm.cleanupEmptySession()
-                            com.lin.hippyagent.core.agent.AgentSelectionHolder.setCurrentAgent(agentId)
+                            restoreAgentSelectionAfterGroupChat(previousAgentId) {
+                                com.lin.hippyagent.core.agent.AgentSelectionHolder.setCurrentAgent(it)
+                            }
                             navController.popBackStack()
                         },
                         onNavigateToAgentConfig = {
@@ -517,25 +526,27 @@ fun AppNavigation(
                         )
                     )
                 }
-                val provider = remember(channelId) {
-                    when (channelId) {
-                        "weixin" -> com.lin.hippyagent.core.channel.qr.WeixinQrAuthProvider(
-                            com.lin.hippyagent.core.channel.ILinkClient()
-                        )
-                        "feishu" -> com.lin.hippyagent.core.channel.qr.FeishuQrAuthProvider(okHttpClient)
-                        "dingtalk" -> com.lin.hippyagent.core.channel.qr.DingtalkQrAuthProvider(okHttpClient)
-                        "wechat" -> com.lin.hippyagent.core.channel.qr.WecomQrAuthProvider(okHttpClient)
-                        else -> throw IllegalArgumentException("Unsupported channel: $channelId")
+                val viewModel: com.lin.hippyagent.ui.channel.QrAuthViewModel = viewModel(
+                    key = "$agentId-$channelId",
+                    factory = viewModelFactory {
+                        initializer {
+                            com.lin.hippyagent.ui.channel.QrAuthViewModel(
+                                provider = when (channelId) {
+                                    "weixin" -> com.lin.hippyagent.core.channel.qr.WeixinQrAuthProvider(
+                                        com.lin.hippyagent.core.channel.ILinkClient()
+                                    )
+                                    "feishu" -> com.lin.hippyagent.core.channel.qr.FeishuQrAuthProvider(okHttpClient)
+                                    "dingtalk" -> com.lin.hippyagent.core.channel.qr.DingtalkQrAuthProvider(okHttpClient)
+                                    "wechat" -> com.lin.hippyagent.core.channel.qr.WecomQrAuthProvider(okHttpClient)
+                                    else -> throw IllegalArgumentException("Unsupported channel: $channelId")
+                                },
+                                secureStorage = secureStorage,
+                                configStore = configStore,
+                                agentId = agentId
+                            )
+                        }
                     }
-                }
-                val viewModel = remember(channelId, agentId) {
-                    com.lin.hippyagent.ui.channel.QrAuthViewModel(
-                        provider = provider,
-                        secureStorage = secureStorage,
-                        configStore = configStore,
-                        agentId = agentId
-                    )
-                }
+                )
                 com.lin.hippyagent.ui.channel.QrAuthScreen(
                     channelId = channelId,
                     channelName = channelName,
@@ -551,7 +562,12 @@ fun AppNavigation(
             }
             composable(Screen.AcpClient.route) {
                 val clientStore: com.lin.hippyagent.core.agent.collaboration.AcpClientStore = org.koin.java.KoinJavaComponent.get(com.lin.hippyagent.core.agent.collaboration.AcpClientStore::class.java)
-                val viewModel = com.lin.hippyagent.ui.settings.acp.AcpClientViewModel(clientStore, androidx.compose.ui.platform.LocalContext.current.applicationContext as android.app.Application)
+                val appContext = androidx.compose.ui.platform.LocalContext.current.applicationContext as android.app.Application
+                val viewModel: com.lin.hippyagent.ui.settings.acp.AcpClientViewModel = viewModel(
+                    factory = viewModelFactory {
+                        initializer { com.lin.hippyagent.ui.settings.acp.AcpClientViewModel(clientStore, appContext) }
+                    }
+                )
                 com.lin.hippyagent.ui.settings.acp.AcpClientScreen(
                     viewModel = viewModel,
                     onBackClick = { navController.popBackStack(Screen.Sessions.route, inclusive = false) }
@@ -844,4 +860,20 @@ fun AppNavigation(
             }
         )
     }
+}
+
+/** 群聊在路由里使用的伪 agentId，不是真实 Agent，不得写入全局选择。 */
+internal const val GROUP_PSEUDO_AGENT_ID = "group"
+
+/**
+ * 群聊退出时的全局 Agent 选择恢复：只回写进入前的真实 Agent。
+ * [previousAgentId] 为空/空白/伪 id 时返回 false，不调用 [setCurrent]，保持现状。
+ */
+internal fun restoreAgentSelectionAfterGroupChat(
+    previousAgentId: String?,
+    setCurrent: (String) -> Unit
+): Boolean {
+    val target = previousAgentId?.takeIf { it.isNotBlank() && it != GROUP_PSEUDO_AGENT_ID } ?: return false
+    setCurrent(target)
+    return true
 }
