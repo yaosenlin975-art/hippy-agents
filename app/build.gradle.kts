@@ -1,6 +1,7 @@
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
+import java.util.Properties
 
 plugins {
     id("com.android.application")
@@ -56,10 +57,10 @@ android {
     signingConfigs {
         create("release") {
             // 签名口令不进源码：优先环境变量，其次 local.properties / gradle.properties（两者均已忽略入库）
-            val signingProps = java.util.Properties().apply {
+            val signingProps = Properties().apply {
                 listOf(rootProject.file("local.properties"), rootProject.file("gradle.properties"))
                     .filter { it.exists() }
-                    .forEach { file -> file.inputStream().use { load(it) } }
+                    .forEach { file -> file.inputStream().use { input -> this.load(input) } }
             }
             fun signingValue(envKey: String, propKey: String, fallback: String? = null): String? =
                 System.getenv(envKey) ?: signingProps.getProperty(propKey) ?: fallback
