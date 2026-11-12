@@ -368,6 +368,9 @@ class ToolRegistry {
         accessController.setAgentDenyList(agentId, patterns)
     }
 
+    /** 当前生效的工具禁用模式快照（用于作用域内临时拦截后逐项还原） */
+    fun getAgentDenyList(agentId: String): List<String> = accessController.getAgentDenyList(agentId)
+
     fun isToolAllowedByPolicy(toolName: String, agentId: String): Boolean {
         return accessController.isAllowedByPolicy(toolName, agentId)
     }

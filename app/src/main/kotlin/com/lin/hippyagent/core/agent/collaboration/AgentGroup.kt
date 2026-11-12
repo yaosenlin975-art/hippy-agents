@@ -123,6 +123,8 @@ class AgentGroup(
         ConcurrentHashMap(agentIds.associateWith { AgentMessageQueue(it) })
 
     private val mentionChainManager = MentionChainManager()
+    /** 群聊临时 deny list 快照：注册时记录当前生效值，清理时按快照还原 */
+    private val groupDenyListSnapshots = ConcurrentHashMap<String, List<String>>()
     private val parallelArbitrator = ParallelArbitrator()
     private val displayNameFuzzyMapper = DisplayNameFuzzyMapper { agentIds.associateWith { getAgentName(it) } }
     private var broadcastPreScorer: BroadcastPreScorer? = null
@@ -658,7 +660,7 @@ class AgentGroup(
             }
             result
         })
-        val existingDenyList = agent.profileConfig.disabledTools.toMutableList()
+        val existingDenyList = groupDenyListSnapshots.getOrPut(agentId) { agent.getToolDenyList() }.toMutableList()
         for (tool in GROUP_DENIED_TOOLS) {
             if (tool !in existingDenyList) {
                 existingDenyList.add(tool)
@@ -670,8 +672,8 @@ class AgentGroup(
 
     private suspend fun cleanupAgentDenyList(agentId: String) {
         val agent = agentFactory.getAgent(agentId) ?: return
-        val cleaned = agent.profileConfig.disabledTools.filter { it !in GROUP_DENIED_TOOLS }
-        agent.setToolDenyList(cleaned)
+        val restored = groupDenyListSnapshots.remove(agentId) ?: agent.profileConfig.disabledTools
+        agent.setToolDenyList(restored)
     }
 
     /**

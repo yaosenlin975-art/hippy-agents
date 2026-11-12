@@ -29,7 +29,7 @@ class GroupRegistry(
     private val dao: GroupDao,
     private val context: Context
 ) {
-    private val groups = mutableMapOf<String, GroupInfo>()
+    private val groups = java.util.concurrent.ConcurrentHashMap<String, GroupInfo>()
     private val _groupsFlow = MutableStateFlow<List<GroupInfo>>(emptyList())
     private val json = Json { ignoreUnknownKeys = true; prettyPrint = false }
     private val scope = CoroutineScope(SupervisorJob())
@@ -67,17 +67,33 @@ class GroupRegistry(
     }
 
     fun addAgentToGroup(groupId: String, agentId: String): Boolean {
-        val group = groups[groupId] ?: return false
-        if (agentId in group.agentIds) return false
-        groups[groupId] = group.copy(agentIds = group.agentIds + agentId)
+        var added = false
+        // compute 对同一 groupId 原子执行，避免并发注册时基于旧快照互相覆盖
+        groups.compute(groupId) { _, group ->
+            if (group == null || agentId in group.agentIds) {
+                group
+            } else {
+                added = true
+                group.copy(agentIds = group.agentIds + agentId)
+            }
+        }
+        if (!added) return false
         _groupsFlow.tryEmit(groups.values.toList())
-        scope.launch { dao.updateAgentIds(groupId, json.encodeToString(group.agentIds + agentId)) }
+        scope.launch { dao.updateAgentIds(groupId, json.encodeToString(groups[groupId]?.agentIds.orEmpty())) }
         return true
     }
 
     fun renameGroup(groupId: String, newName: String): Boolean {
-        val group = groups[groupId] ?: return false
-        groups[groupId] = group.copy(groupName = newName)
+        var renamed = false
+        groups.compute(groupId) { _, group ->
+            if (group == null) {
+                null
+            } else {
+                renamed = true
+                group.copy(groupName = newName)
+            }
+        }
+        if (!renamed) return false
         _groupsFlow.tryEmit(groups.values.toList())
         scope.launch { dao.renameGroup(groupId, newName) }
         Timber.i("Renamed group: $groupId -> $newName")
@@ -91,10 +107,18 @@ class GroupRegistry(
     }
 
     fun removeAgentFromGroup(groupId: String, agentId: String): Boolean {
-        val group = groups[groupId] ?: return false
-        groups[groupId] = group.copy(agentIds = group.agentIds - agentId)
+        var removed = false
+        groups.compute(groupId) { _, group ->
+            if (group == null) {
+                null
+            } else {
+                removed = true
+                group.copy(agentIds = group.agentIds - agentId)
+            }
+        }
+        if (!removed) return false
         _groupsFlow.tryEmit(groups.values.toList())
-        scope.launch { dao.updateAgentIds(groupId, json.encodeToString(group.agentIds - agentId)) }
+        scope.launch { dao.updateAgentIds(groupId, json.encodeToString(groups[groupId]?.agentIds.orEmpty())) }
         return true
     }
 

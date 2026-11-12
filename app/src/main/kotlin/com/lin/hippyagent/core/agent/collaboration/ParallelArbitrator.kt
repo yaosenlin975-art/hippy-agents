@@ -50,33 +50,51 @@ class ParallelArbitrator {
             evictExpired()
         }
 
-        val existingHolder = sessionLocks[sessionLockId]
-        if (existingHolder != null && existingHolder != agentId) {
-            val currentHolderTicketId = ticketToSessionLock.entries
-                .firstOrNull { it.value == sessionLockId }?.key
-            val currentPriority = currentHolderTicketId?.let { ticketPriorities[it] }
-                ?: TriggerPriority.AI_SILENT
-
-            return if (canPreempt(priority, currentPriority)) {
+        // 读改写收敛为「putIfAbsent 原子占位 + 有限重试」，避免并发时两个 agent 同时看到空锁
+        repeat(3) {
+            val existingHolder = sessionLocks[sessionLockId]
+            if (existingHolder == null) {
+                if (sessionLocks.putIfAbsent(sessionLockId, agentId) != null) return@repeat
+                return register(agentId, groupId, sessionLockId, priority)
+            }
+            if (existingHolder == agentId) {
+                return register(agentId, groupId, sessionLockId, priority)
+            }
+            val currentPriority = currentPriorityOf(sessionLockId)
+            if (canPreempt(priority, currentPriority)) {
                 Timber.d("${priority.name} preemption: $agentId takes lock from $existingHolder (was ${currentPriority.name}) on session $sessionLockId")
                 releaseForSession(sessionLockId)
-                AcquireResult.Granted(TriggerTicket(
-                    ticketId = UUID.randomUUID().toString(),
-                    agentId = agentId,
-                    groupId = groupId,
-                    sessionLockId = sessionLockId,
-                    priority = priority,
-                    acquiredAt = System.currentTimeMillis()
-                ))
-            } else {
-                AcquireResult.Denied(
-                    reason = "SESSION_LOCKED",
-                    lockedBy = existingHolder,
-                    message = "Session $sessionLockId is locked by $existingHolder (priority ${currentPriority.name}, cannot preempt with ${priority.name})"
-                )
+                // 下一轮用 putIfAbsent 重新占位，抢不到就重新判断
+                return@repeat
             }
+            return AcquireResult.Denied(
+                reason = "SESSION_LOCKED",
+                lockedBy = existingHolder,
+                message = "Session $sessionLockId is locked by $existingHolder (priority ${currentPriority.name}, cannot preempt with ${priority.name})"
+            )
         }
 
+        val holder = sessionLocks[sessionLockId] ?: ""
+        return AcquireResult.Denied(
+            reason = "SESSION_LOCKED",
+            lockedBy = holder,
+            message = "Session $sessionLockId is locked by $holder"
+        )
+    }
+
+    private fun currentPriorityOf(sessionLockId: String): TriggerPriority {
+        val holderTicketId = ticketToSessionLock.entries
+            .firstOrNull { it.value == sessionLockId }?.key
+        return holderTicketId?.let { ticketPriorities[it] } ?: TriggerPriority.AI_SILENT
+    }
+
+    /** 登记票据（共享状态全部 ConcurrentHashMap，单次写入互不覆盖） */
+    private fun register(
+        agentId: String,
+        groupId: String,
+        sessionLockId: String,
+        priority: TriggerPriority
+    ): AcquireResult {
         val ticket = TriggerTicket(
             ticketId = UUID.randomUUID().toString(),
             agentId = agentId,
@@ -88,7 +106,7 @@ class ParallelArbitrator {
 
         activeTickets.getOrPut(groupId) { ConcurrentHashMap.newKeySet() }.add(ticket.ticketId)
         lockTimestamps[ticket.ticketId] = ticket.acquiredAt
-        sessionLocks[sessionLockId] = agentId
+        sessionLocks.putIfAbsent(sessionLockId, agentId)
         ticketToSessionLock[ticket.ticketId] = sessionLockId
         ticketPriorities[ticket.ticketId] = priority
 

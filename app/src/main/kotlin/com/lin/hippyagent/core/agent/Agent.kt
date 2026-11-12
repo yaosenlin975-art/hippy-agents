@@ -182,6 +182,8 @@ class Agent(
         toolRegistry.setAgentDenyList(profile.agentId, patterns)
     }
 
+    fun getToolDenyList(): List<String> = toolRegistry.getAgentDenyList(profile.agentId)
+
     internal data class SessionContext(
         val mutex: Mutex = Mutex(),
         var job: Job? = null,
