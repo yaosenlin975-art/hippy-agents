@@ -9,7 +9,22 @@ import android.util.Log
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.coroutines.resume
+
+/** 手势结果等待的默认上限：超过即视为失败，避免调用方永久挂起。 */
+internal const val DEFAULT_GESTURE_TIMEOUT_MS = 3_000L
+
+/**
+ * 带超时地等待一次手势派发结果。
+ *
+ * 系统在服务被回收、手势被输入系统丢弃等情况下不会回调 [AccessibilityService.GestureResultCallback]，
+ * 裸 await 会让 interact()/PhoneAutomator 永久挂起；超时后返回 false 并结束等待。
+ */
+internal suspend fun awaitGestureResult(
+    timeoutMs: Long = DEFAULT_GESTURE_TIMEOUT_MS,
+    awaitResult: suspend () -> Boolean
+): Boolean = withTimeoutOrNull(timeoutMs) { awaitResult() } ?: false
 
 class PhoneControlAccessibilityService : AccessibilityService() {
 
@@ -100,17 +115,24 @@ class PhoneControlAccessibilityService : AccessibilityService() {
         return performGlobalAction(action)
     }
 
-    suspend fun dispatchGesture(gesture: GestureDescription): Boolean {
-        return suspendCancellableCoroutine { cont ->
-            callbackDispatchGesture(gesture, object : GestureResultCallback() {
-                override fun onCompleted(gestureDescription: GestureDescription?) {
-                    if (cont.isActive) cont.resume(true)
-                }
+    suspend fun awaitGesture(
+        gesture: GestureDescription,
+        timeoutMs: Long = DEFAULT_GESTURE_TIMEOUT_MS
+    ): Boolean {
+        return awaitGestureResult(timeoutMs) {
+            suspendCancellableCoroutine { cont ->
+                val accepted = callbackDispatchGesture(gesture, object : GestureResultCallback() {
+                    override fun onCompleted(gestureDescription: GestureDescription?) {
+                        if (cont.isActive) cont.resume(true)
+                    }
 
-                override fun onCancelled(gestureDescription: GestureDescription?) {
-                    if (cont.isActive) cont.resume(false)
-                }
-            }, null)
+                    override fun onCancelled(gestureDescription: GestureDescription?) {
+                        if (cont.isActive) cont.resume(false)
+                    }
+                }, null)
+                // 服务不可用/已中断时 dispatchGesture 同步返回 false 且不会回调，直接结束等待
+                if (!accepted && cont.isActive) cont.resume(false)
+            }
         }
     }
 
@@ -118,8 +140,8 @@ class PhoneControlAccessibilityService : AccessibilityService() {
         gesture: GestureDescription,
         callback: GestureResultCallback,
         handler: android.os.Handler?
-    ) {
-        dispatchGesture(gesture, callback, handler)
+    ): Boolean {
+        return super.dispatchGesture(gesture, callback, handler)
     }
 }
 

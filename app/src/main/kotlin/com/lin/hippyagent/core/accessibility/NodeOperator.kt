@@ -62,14 +62,20 @@ class NodeOperator {
 
     fun findNodeByText(root: AccessibilityNodeInfo?, text: String): AccessibilityNodeInfo? {
         if (root == null) return null
-        val nodes = root.findAccessibilityNodeInfosByText(text)
-        return nodes.firstOrNull()
+        return keepFirstRecycleRest(root.findAccessibilityNodeInfosByText(text))
     }
 
     fun findNodeById(root: AccessibilityNodeInfo?, viewId: String): AccessibilityNodeInfo? {
         if (root == null) return null
-        val nodes = root.findAccessibilityNodeInfosByViewId(viewId)
-        return nodes.firstOrNull()
+        return keepFirstRecycleRest(root.findAccessibilityNodeInfosByViewId(viewId))
+    }
+
+    /** 只保留第一个命中节点，其余引用立刻回收（调用方只消费单个节点）。 */
+    private fun keepFirstRecycleRest(nodes: List<AccessibilityNodeInfo>?): AccessibilityNodeInfo? {
+        if (nodes.isNullOrEmpty()) return null
+        val first = nodes.firstOrNull() ?: return null
+        nodes.drop(1).forEach { if (it !== first) it.recycle() }
+        return first
     }
 
     fun findNodeByBounds(root: AccessibilityNodeInfo?, boundsStr: String): AccessibilityNodeInfo? {
@@ -90,7 +96,11 @@ class NodeOperator {
         for (i in 0 until node.childCount) {
             val child = node.getChild(i) ?: continue
             val found = findNodeByRect(child, targetRect)
-            if (found != null) return found
+            if (found != null) {
+                if (found !== child) child.recycle()
+                return found
+            }
+            child.recycle()
         }
         return null
     }
@@ -127,8 +137,12 @@ class NodeOperator {
             val childResults = mutableListOf<SerializedNode>()
             for (i in 0 until node.childCount) {
                 val child = node.getChild(i) ?: continue
-                val serialized = serializeNode(child, depth + 1, maxDepth, filter, includeBounds, counter, maxNodes)
-                if (serialized != null) childResults.add(serialized)
+                try {
+                    val serialized = serializeNode(child, depth + 1, maxDepth, filter, includeBounds, counter, maxNodes)
+                    if (serialized != null) childResults.add(serialized)
+                } finally {
+                    child.recycle()
+                }
             }
             if (childResults.isEmpty()) return null
             return SerializedNode(
@@ -148,8 +162,12 @@ class NodeOperator {
         val childResults = mutableListOf<SerializedNode>()
         for (i in 0 until node.childCount) {
             val child = node.getChild(i) ?: continue
-            val serialized = serializeNode(child, depth + 1, maxDepth, filter, includeBounds, counter, maxNodes)
-            if (serialized != null) childResults.add(serialized)
+            try {
+                val serialized = serializeNode(child, depth + 1, maxDepth, filter, includeBounds, counter, maxNodes)
+                if (serialized != null) childResults.add(serialized)
+            } finally {
+                child.recycle()
+            }
         }
 
         return SerializedNode(

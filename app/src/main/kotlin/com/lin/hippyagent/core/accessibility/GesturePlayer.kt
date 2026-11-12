@@ -23,7 +23,7 @@ class GesturePlayer {
         }
         val stroke = GestureDescription.StrokeDescription(path, 0, CLICK_DURATION)
         val gesture = GestureDescription.Builder().addStroke(stroke).build()
-        return service.dispatchGesture(gesture)
+        return service.awaitGesture(gesture)
     }
 
     suspend fun longClick(service: PhoneControlAccessibilityService, x: Int, y: Int): Boolean {
@@ -32,7 +32,7 @@ class GesturePlayer {
         }
         val stroke = GestureDescription.StrokeDescription(path, 0, LONG_CLICK_DURATION)
         val gesture = GestureDescription.Builder().addStroke(stroke).build()
-        return service.dispatchGesture(gesture)
+        return service.awaitGesture(gesture)
     }
 
     suspend fun swipe(
@@ -47,7 +47,7 @@ class GesturePlayer {
         }
         val stroke = GestureDescription.StrokeDescription(path, 0, duration)
         val gesture = GestureDescription.Builder().addStroke(stroke).build()
-        return service.dispatchGesture(gesture)
+        return service.awaitGesture(gesture)
     }
 
     suspend fun scrollUp(service: PhoneControlAccessibilityService, screenWidth: Int, screenHeight: Int): Boolean {

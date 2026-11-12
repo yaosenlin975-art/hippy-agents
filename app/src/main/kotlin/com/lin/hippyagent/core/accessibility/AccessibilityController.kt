@@ -80,9 +80,9 @@ class AccessibilityController(
         val service = PhoneControlAccessibilityService.instance
             ?: return InteractResult(false, error = "AccessibilityService not running")
 
+        val activePackage = currentPackageName(service)
         val riskLevel = actionApprover.assessRisk(
-            request.action, request.target, request.value,
-            service.getRootNode()?.packageName?.toString()
+            request.action, request.target, request.value, activePackage
         )
 
         if (riskLevel == RiskLevel.BLOCKED) {
@@ -103,7 +103,7 @@ class AccessibilityController(
                     target = request.target,
                     value = request.value,
                     riskLevel = riskLevel,
-                    packageName = service.getRootNode()?.packageName?.toString()
+                    packageName = activePackage
                 )
             )
             if (!approved) {
@@ -227,8 +227,19 @@ class AccessibilityController(
             }
         }
 
-        if (node == null) root.recycle()
+        // 命中节点可能与 root 是同一实例，此时不能回收 root
+        if (node !== root) root.recycle()
         return node
+    }
+
+    /** 读取当前活跃窗口包名；拿到的 root 必须立刻回收，避免每次动作泄漏一个节点。 */
+    private fun currentPackageName(service: PhoneControlAccessibilityService): String? {
+        val root = service.getRootNode() ?: return null
+        return try {
+            root.packageName?.toString()
+        } finally {
+            root.recycle()
+        }
     }
 
     private suspend fun tryCoordinateClick(
@@ -259,7 +270,11 @@ class AccessibilityController(
         }
         for (i in 0 until node.childCount) {
             val child = node.getChild(i) ?: continue
-            count += countInteractiveNodes(child, maxDepth, depth + 1)
+            try {
+                count += countInteractiveNodes(child, maxDepth, depth + 1)
+            } finally {
+                child.recycle()
+            }
         }
         return count
     }
