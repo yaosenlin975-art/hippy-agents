@@ -1,8 +1,13 @@
 package com.lin.hippyagent.core.tools.builtin
 
 import android.content.Context
+import com.lin.hippyagent.core.memory.gallery.FileGalleryMemorySettingsStore
+import com.lin.hippyagent.core.memory.gallery.FileGalleryScanCursorStore
 import com.lin.hippyagent.core.memory.gallery.GalleryMemoryScanner
+import com.lin.hippyagent.core.memory.gallery.GalleryMemorySettings
 import com.lin.hippyagent.core.memory.gallery.GalleryMemoryStore
+import com.lin.hippyagent.core.memory.gallery.GalleryMemoryWorkflow
+import com.lin.hippyagent.core.memory.gallery.ImageMemorySummarizer
 import com.lin.hippyagent.core.tools.Tool
 import com.lin.hippyagent.core.tools.ToolContext
 import com.lin.hippyagent.core.tools.ToolDefinition
@@ -58,9 +63,28 @@ class GalleryMemoryTool(
         val scanner = GalleryMemoryScanner(context)
         val workspaceDir = File(storageManager.getWorkingDir(), "workspaces/${ctx.agentId}")
         val store = GalleryMemoryStore(workspaceDir)
-        val entries = scanner.scanRecent(limit)
-        store.syncEntries(entries)
-        return ToolResult(callId, true, forLLM = "已同步 ${entries.size} 张照片到图片记忆", forUser = "已同步 ${entries.size} 张照片")
+        val workflow = GalleryMemoryWorkflow(
+            source = scanner,
+            summarizer = ImageMemorySummarizer(),
+            writer = store,
+            cursorStore = FileGalleryScanCursorStore(File(workspaceDir, "IMAGE-MEMORY-CURSOR.txt")),
+            settings = FileGalleryMemorySettingsStore(File(workspaceDir, "IMAGE-MEMORY-SETTINGS.txt")).load()
+        )
+        val report = workflow.sync(limit)
+        if (!report.enabled) {
+            return ToolResult(
+                callId,
+                true,
+                forLLM = "相册记忆已关闭，未扫描或写入任何图片。${GalleryMemorySettings.PRIVACY_NOTICE}",
+                forUser = "相册记忆已关闭"
+            )
+        }
+        return ToolResult(
+            callId,
+            true,
+            forLLM = "已处理 ${report.written} 张新增照片到图片记忆（脱敏后写入）",
+            forUser = "已记录 ${report.written} 张照片"
+        )
     }
 
     private suspend fun searchGallery(ctx: ToolContext, args: Map<String, Any>): ToolResult {
