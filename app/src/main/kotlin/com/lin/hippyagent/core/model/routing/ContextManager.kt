@@ -185,8 +185,22 @@ object ContextManager {
         return tokens
     }
 
+    /**
+     * 与 core/context/TokenEstimator 同一口径：字节估算 + rune 数下限。
+     * 否则中文场景会低估 2 倍以上，导致 FOLD/截断阈值晚触发。
+     */
     private fun estimateTokens(text: String): Int {
         if (text.isEmpty()) return 0
-        return (text.toByteArray(Charsets.UTF_8).size / ESTIMATE_DIVISOR).roundToInt()
+        val byteEstimate = (text.toByteArray(Charsets.UTF_8).size / ESTIMATE_DIVISOR).roundToInt()
+        var ascii = 0
+        var nonAscii = 0
+        var i = 0
+        while (i < text.length) {
+            val cp = text.codePointAt(i)
+            if (cp < 0x80) ascii++ else nonAscii++
+            i += Character.charCount(cp)
+        }
+        val runeLowerBound = (nonAscii + ascii / ESTIMATE_DIVISOR).roundToInt()
+        return maxOf(byteEstimate, runeLowerBound)
     }
 }
