@@ -50,7 +50,9 @@ fun SkillPoolScreen(
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     var refreshTrigger by remember { mutableIntStateOf(0) }
-    val skills = remember(refreshTrigger) { skillManager.listSkills() }
+    val skillsState by produceState<List<SkillInfo>?>(initialValue = null, key1 = refreshTrigger) {
+        value = withContext(Dispatchers.IO) { skillManager.listSkills() }
+    }
     var showDeleteDialog by remember { mutableStateOf<SkillInfo?>(null) }
     var showInstallResult by remember { mutableStateOf<String?>(null) }
     var showAddSheet by remember { mutableStateOf(false) }
@@ -209,7 +211,7 @@ fun SkillPoolScreen(
                 actions = {
                     IconButton(onClick = {
                         scope.launch {
-                            skillAudit.runAudit(knownSkillIds = skills.map { it.id })
+                            skillAudit.runAudit(knownSkillIds = skillsState.orEmpty().map { it.id })
                             refreshTrigger++
                         }
                     }) {
@@ -231,7 +233,12 @@ fun SkillPoolScreen(
             }
         }
     ) { padding ->
-        if (skills.isEmpty()) {
+        val skills = skillsState
+        if (skills == null) {
+            Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator()
+            }
+        } else if (skills.isEmpty()) {
             Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(stringResource(R.string.skill_pool_no_skills), style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -321,10 +328,11 @@ fun SkillPoolScreen(
             title = { Text(stringResource(R.string.skill_pool_delete_title)) },
             text = { Text(stringResource(R.string.skill_pool_delete_confirm, skill.name)) },
             confirmButton = { TextButton(onClick = {
-                scope.launch(Dispatchers.IO) {
-                    skillManager.uninstallSkill(skill.id)
+                showDeleteDialog = null
+                scope.launch {
+                    withContext(Dispatchers.IO) { skillManager.uninstallSkill(skill.id) }
+                    refreshTrigger++
                 }
-                refreshTrigger++; showDeleteDialog = null
             }) { Text(stringResource(R.string.delete), color = MaterialTheme.colorScheme.error) } },
             dismissButton = { TextButton(onClick = { showDeleteDialog = null }) { Text(stringResource(R.string.cancel)) } }
         )
