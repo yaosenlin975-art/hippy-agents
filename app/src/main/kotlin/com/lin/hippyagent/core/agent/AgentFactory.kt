@@ -64,7 +64,7 @@ class AgentFactory(
      * LRU 缓存 — accessOrder=true，最近访问的排在尾部，头部是最久未使用的。
      * 超过 MAX_AGENT_INSTANCES 时自动驱逐最久未用的 Agent。
      */
-    private val agentInstances = java.util.Collections.synchronizedMap(
+    internal val agentInstances = java.util.Collections.synchronizedMap(
         object : LinkedHashMap<String, Agent>(16, 0.75f, true) {
             override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Agent>): Boolean {
                 if (size > MAX_AGENT_INSTANCES) {
@@ -172,31 +172,16 @@ class AgentFactory(
     }
 
     /**
-     * 获取 Agent 实例，如果不存在则从 Repository 自动创建
+     * 获取 Agent 实例，如果不存在则从 Repository 自动创建。
      *
-     * 当 cached agent 的关键配置字段（enabled / skills）发生变化时，强制 reload
-     * 以保证新配置（特别是用户刚在 AgentSkillScreen 勾选启用/禁用的技能）立即生效
+     * 热路径（缓存命中）：直接返回实例，不做任何 profile 磁盘/DB 读取。
+     * profile 变化（enabled / skills / 模型配置）通过显式 [reloadAgent]（配置界面保存时调用）生效，
+     * 不在每次 getAgent 时全量加载比对。
      */
     suspend fun getAgent(agentId: String): Agent? {
-        synchronized(agentInstances) { agentInstances[agentId] }?.let { cached ->
-            try {
-                val freshProfiles = repository.loadAgentProfiles().first()
-                val freshProfile = freshProfiles[agentId]
-                if (freshProfile != null && needsReload(cached.profileConfig, freshProfile)) {
-                    if (!freshProfile.enabled) {
-                        removeAgent(agentId)
-                        return null
-                    } else {
-                        return reloadAgent(agentId)
-                    }
-                }
-            } catch (e: Exception) {
-                Timber.w(e, "needsReload check failed for $agentId, fallback to cached")
-            }
-            return cached
-        }
+        synchronized(agentInstances) { agentInstances[agentId] }?.let { return it }
 
-        // 自动从 profile 创建
+        // 未命中才加载 profile 并创建实例
         val profiles = repository.loadAgentProfiles().first()
         val profile = profiles[agentId] ?: return null
 
@@ -206,19 +191,6 @@ class AgentFactory(
             Timber.e(e, "Failed to auto-create agent: $agentId")
             null
         }
-    }
-
-    /**
-     * 判断 cached agent 是否需要 reload：
-     * - enabled 变化（被禁用 → 整体重建）
-     * - skills 变化（用户从 AgentSkillScreen 勾选启用/禁用技能）
-     * 其它字段（modelName / identity / responsibilities 等）的变化暂不触发 reload
-     * 以避免每次 send message 时不必要的实例重建，必要时可扩展
-     */
-    private fun needsReload(cached: AgentProfile, fresh: AgentProfile): Boolean {
-        if (cached.enabled != fresh.enabled) return true
-        if (cached.skills != fresh.skills) return true
-        return false
     }
 
     fun removeAgent(agentId: String) {
@@ -238,7 +210,12 @@ class AgentFactory(
      */
     suspend fun reloadAgent(agentId: String): Agent? {
         val profiles = repository.loadAgentProfiles().first()
-        val profile = profiles[agentId] ?: return null
+        val profile = profiles[agentId]
+        // 被禁用或已删除：移除并销毁旧实例，保持「禁用不返回实例」的语义
+        if (profile == null || !profile.enabled) {
+            removeAgent(agentId)
+            return null
+        }
         // 移除旧实例并销毁
         val oldAgent = synchronized(agentInstances) { agentInstances.remove(agentId) }
         oldAgent?.destroy()

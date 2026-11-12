@@ -32,6 +32,7 @@ class CronService(
 ) {
     private val mutex = Mutex()
     private val nextFireCache = MutableStateFlow<Map<String, Long?>>(emptyMap())
+    private val inFlightTasks = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
 
     fun observeNextFireTime(taskId: String): Flow<Long?> {
         val scheduled = taskStore.observeAll()
@@ -82,40 +83,65 @@ class CronService(
         }
     }
 
-    internal suspend fun handleFire(taskId: String): FireOutcome = mutex.withLock {
-        val task = taskStore.getById(taskId)
-        if (task == null || !task.enabled) {
-            workManager.cancelUniqueWork(uniqueWorkName(taskId))
-            return@withLock FireOutcome(skipped = true, nextFireTime = 0L)
+    internal suspend fun handleFire(taskId: String): FireOutcome {
+        // runTask 已移到锁外，需要独立去重，避免同一任务并发重复执行
+        if (!inFlightTasks.add(taskId)) {
+            Timber.d("CronService.handleFire: task=$taskId 已在执行，跳过重复触发")
+            return FireOutcome(skipped = true, nextFireTime = 0L)
         }
-        val start = System.currentTimeMillis()
-        val scheduled = task.nextFireTime.takeIf { it > 0L } ?: start
-        val success = runTask(task)
-        val duration = System.currentTimeMillis() - start
-        val status = if (success) CronRunStatus.SUCCESS else CronRunStatus.FAILED
-        runLog.insert(
-            CronRunRecord(
-                taskId = taskId,
-                scheduledTime = scheduled,
-                actualFireTime = start,
-                completedAt = System.currentTimeMillis(),
-                status = status.name,
-                errorMessage = if (success) null else "runTask returned false",
-                durationMs = duration
+        try {
+            val loadWaitStart = System.nanoTime()
+            val task = mutex.withLock { taskStore.getById(taskId) }
+            logLockWait("handleFire:load", loadWaitStart)
+            if (task == null || !task.enabled) {
+                workManager.cancelUniqueWork(uniqueWorkName(taskId))
+                return FireOutcome(skipped = true, nextFireTime = 0L)
+            }
+            val start = System.currentTimeMillis()
+            val scheduled = task.nextFireTime.takeIf { it > 0L } ?: start
+            // 锁外执行：runTask 内可能含 LLM 规划，不能占着全局锁阻塞 schedule/cancel/reschedule
+            val success = runTask(task)
+            val duration = System.currentTimeMillis() - start
+            val status = if (success) CronRunStatus.SUCCESS else CronRunStatus.FAILED
+            runLog.insert(
+                CronRunRecord(
+                    taskId = taskId,
+                    scheduledTime = scheduled,
+                    actualFireTime = start,
+                    completedAt = System.currentTimeMillis(),
+                    status = status.name,
+                    errorMessage = if (success) null else "runTask returned false",
+                    durationMs = duration
+                )
             )
-        )
-        val nextMs = parser.nextFireTime(task.cron, from = System.currentTimeMillis()) ?: 0L
-        taskStore.update(
-            task.copy(
-                nextFireTime = nextMs,
-                lastFireTime = start
-            )
-        )
-        cacheNextFire(taskId, nextMs)
-        if (nextMs > 0L) {
-            enqueueWork(taskId, nextMs)
+            val updateWaitStart = System.nanoTime()
+            val nextMs = mutex.withLock {
+                val next = parser.nextFireTime(task.cron, from = System.currentTimeMillis()) ?: 0L
+                taskStore.update(
+                    task.copy(
+                        nextFireTime = next,
+                        lastFireTime = start
+                    )
+                )
+                cacheNextFire(taskId, next)
+                next
+            }
+            logLockWait("handleFire:update", updateWaitStart)
+            if (nextMs > 0L) {
+                enqueueWork(taskId, nextMs)
+            }
+            return FireOutcome(skipped = false, nextFireTime = nextMs)
+        } finally {
+            inFlightTasks.remove(taskId)
         }
-        FireOutcome(skipped = false, nextFireTime = nextMs)
+    }
+
+    /** 锁等待超过阈值记一条警告，便于现场复核锁竞争 */
+    private fun logLockWait(scope: String, startedNanos: Long) {
+        val waitMs = (System.nanoTime() - startedNanos) / 1_000_000
+        if (waitMs >= LOCK_WAIT_LOG_MS) {
+            Timber.w("CronService: 锁等待 ${waitMs}ms scope=$scope")
+        }
     }
 
     internal fun cacheNextFire(taskId: String, nextMs: Long?) {
@@ -206,6 +232,9 @@ class CronService(
 }
 
 internal data class FireOutcome(val skipped: Boolean, val nextFireTime: Long)
+
+/** 锁等待日志阈值（毫秒） */
+private const val LOCK_WAIT_LOG_MS = 50L
 
 class CronServiceWorker(
     context: Context,
