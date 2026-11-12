@@ -120,13 +120,23 @@ class ActionApprover(private val context: Context) {
 
     private fun isSessionApproved(request: ApprovalRequest): Boolean {
         val key = sessionKey(request.action, request.packageName)
-        return prefs.getBoolean(KEY_SESSION_APPROVED, false) &&
-                prefs.getStringSet(KEY_SESSION_APPROVED, emptySet())?.contains(key) == true
+        return getSessionApprovedKeys().contains(key)
+    }
+
+    /** 会话批准统一用 StringSet 存储；历史脏数据（曾误写成 boolean）清理后按未批准处理 */
+    private fun getSessionApprovedKeys(): Set<String> {
+        return try {
+            prefs.getStringSet(KEY_SESSION_APPROVED, emptySet()) ?: emptySet()
+        } catch (e: ClassCastException) {
+            Timber.w(e, "Corrupted session approvals (type mismatch), clearing $KEY_SESSION_APPROVED")
+            prefs.edit().remove(KEY_SESSION_APPROVED).apply()
+            emptySet()
+        }
     }
 
     private fun markSessionApproved(request: ApprovalRequest) {
         val key = sessionKey(request.action, request.packageName)
-        val existing = prefs.getStringSet(KEY_SESSION_APPROVED, emptySet())?.toMutableSet() ?: mutableSetOf()
+        val existing = getSessionApprovedKeys().toMutableSet()
         existing.add(key)
         prefs.edit().putStringSet(KEY_SESSION_APPROVED, existing).apply()
     }
