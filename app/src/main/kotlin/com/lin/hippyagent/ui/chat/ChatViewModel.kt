@@ -126,6 +126,9 @@ class ChatViewModel(
     internal val turnConverter = ChatTurnConverter()
     internal var hasDerivedTitle = false
     internal var deliveryJob: Job? = null
+
+    /** initSession 的 Job：重复进入同一会话时取消上一轮，避免 collector 叠加 */
+    internal var initSessionJob: Job? = null
     internal var currentSessionId: String = ""
     internal val _selectedMode = MutableStateFlow(com.lin.hippyagent.core.skill.AgentMode.AUTO)
     val selectedMode: StateFlow<com.lin.hippyagent.core.skill.AgentMode> = _selectedMode.asStateFlow()
@@ -701,19 +704,22 @@ class ChatViewModel(
         sessionObserverJob?.cancel()
         approvalObserverJob?.cancel()
 
-        val sessionId = _uiState.value.sessionId
-        if (sessionId.isNotEmpty()) {
-            val hasUserTurn = _uiState.value.turns.any { it is ChatTurn.UserTurn }
-            if (!hasUserTurn) {
-                deliveryScope.launch {
+        val state = _uiState.value
+        val sessionId = state.sessionId
+        if (sessionId.isEmpty()) return
+        if (state.isDeletableEmptySession()) {
+            deliveryScope.launch {
+                // 加载完成不等于没有历史：再核对一次落库消息，确认确实为空才删
+                val messages = sessionStore.getMessages(sessionId).getOrNull()
+                if (messages != null && messages.isEmpty()) {
                     sessionStore.deleteSession(sessionId)
                     Timber.d("onCleared: deleted empty session $sessionId (no user turns)")
                 }
-            } else {
-                deliveryScope.launch {
-                    sessionStore.resetUnread(sessionId)
-                    Timber.d("onCleared: resetUnread for session $sessionId")
-                }
+            }
+        } else {
+            deliveryScope.launch {
+                sessionStore.resetUnread(sessionId)
+                Timber.d("onCleared: resetUnread for session $sessionId")
             }
         }
     }
@@ -723,13 +729,23 @@ class ChatViewModel(
      * 在退出聊天界面时调用
      */
     fun cleanupEmptySession() {
-        val sid = _uiState.value.sessionId
-        val hasUserTurn = _uiState.value.turns.any { it is ChatTurn.UserTurn }
-        if (!hasUserTurn) {
-            viewModelScope.launch {
+        val state = _uiState.value
+        val sid = state.sessionId
+        // 加载中（消息尚未回填）与群聊（sid 即 groupId）一律不清理
+        if (!state.isDeletableEmptySession()) return
+        viewModelScope.launch {
+            val messages = sessionStore.getMessages(sid).getOrNull()
+            if (messages != null && messages.isEmpty()) {
                 sessionStore.deleteSession(sid)
                 Timber.d("Cleaned up empty session: $sid")
             }
         }
     }
+
+    /** 会话已完成加载、是非群聊、且没有用户消息时才允许删除 */
+    private fun ChatUiState.isDeletableEmptySession(): Boolean =
+        sessionId.isNotEmpty() &&
+            sessionPhase == SessionPhase.READY &&
+            agentId != "group" &&
+            turns.none { it is ChatTurn.UserTurn }
 }

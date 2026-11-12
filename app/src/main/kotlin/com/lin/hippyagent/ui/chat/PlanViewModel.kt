@@ -12,6 +12,7 @@ import com.lin.hippyagent.core.agent.plan.PlanState
 import com.lin.hippyagent.core.agent.plan.ReviseCurrentPlanTool
 import com.lin.hippyagent.core.agent.plan.UpdateSubTaskStateTool
 import com.lin.hippyagent.core.tools.Tool
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -46,8 +47,11 @@ class PlanViewModel(
 
     private var planManager: AgentPlanManager? = null
     private var planToolsRegistered = false
+    private var planCollectorJob: Job? = null
 
     fun initPlanManager(agentId: String) {
+        // 重复初始化（旋转/设置页返回）先取消旧 collector，避免叠加
+        planCollectorJob?.cancel()
         val newPlanManager = AgentPlanManager(agentId)
         planManager = newPlanManager
         planToolsRegistered = false
@@ -57,7 +61,7 @@ class PlanViewModel(
                 currentPlan = newPlanManager.currentPlan.value
             )
         }
-        viewModelScope.launch {
+        planCollectorJob = viewModelScope.launch {
             newPlanManager.currentPlan.collect { plan ->
                 _uiState.update { it.copy(currentPlan = plan) }
             }

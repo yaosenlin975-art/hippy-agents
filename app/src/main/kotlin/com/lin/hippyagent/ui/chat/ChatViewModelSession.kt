@@ -18,7 +18,10 @@ import timber.log.Timber
 import com.lin.hippyagent.R
 
 internal fun ChatViewModel.initSession(sessionId: String, agentId: String) {
-        viewModelScope.launch {
+        // 旋转/设置页返回/多窗口会让 LaunchedEffect(sessionId, agentId) 重跑。
+        // 重复调用时先取消上一轮的 initSession（含其内部 collector），保证不叠加。
+        initSessionJob?.cancel()
+        initSessionJob = viewModelScope.launch {
             // 重置状
             hasDerivedTitle = false
             _uiState.update {
@@ -120,12 +123,12 @@ internal fun ChatViewModel.initSession(sessionId: String, agentId: String) {
 
             registerAgentSpecificCommands(agentId)
 
-            viewModelScope.launch {
+            launch {
                 sessionStore.observeSessions().collect { sessions ->
                     _uiState.update { it.copy(allSessions = sessions) }
                 }
             }
-            viewModelScope.launch {
+            launch {
                 sessionStore.observeUnreadSummary().collect { summary ->
                     _uiState.update { it.copy(sessionBadges = summary.sessionBadges, sessionUnreadCounts = summary.sessionUnreadCounts) }
                 }
@@ -154,7 +157,7 @@ internal fun ChatViewModel.initSession(sessionId: String, agentId: String) {
                         selectedModeLocked = agent.profileConfig.modeLocked,
                     )
                 }
-                viewModelScope.launch {
+                launch {
                     agentRepository.getProfiles().collect { profiles ->
                         val currentId = _uiState.value.agentId
                         val name = profiles[currentId]?.name?.ifBlank { currentId } ?: currentId
@@ -184,7 +187,7 @@ internal fun ChatViewModel.initSession(sessionId: String, agentId: String) {
                 val effectiveProviderId = _uiState.value.availableModels.find { it.first == effectiveModel }?.second
                     ?: agent.profileConfig.modelProvider
                 _uiState.update { it.copy(selectedModel = effectiveModel, selectedProviderId = effectiveProviderId) }
-                viewModelScope.launch {
+                launch {
                     var previousStatus = AgentStatus.IDLE
                     // 记录每轮开始时token 快照，用于计算单轮增
                     var turnStartTokenUsage = agent.tokenUsageState.value
