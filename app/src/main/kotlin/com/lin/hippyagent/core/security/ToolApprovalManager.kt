@@ -104,11 +104,15 @@ class ToolApprovalManager(
         riskLevel: RiskLevel,
         findings: List<GuardFinding>,
         sessionId: String?,
-        agentId: String
+        agentId: String,
+        /** true 时忽略已保存的「始终允许/拒绝」规则，强制问一次（受污染轮次专用）。 */
+        forceAsk: Boolean = false
     ): ApprovalAction {
-        val existingRule = checkRule(toolName, arguments)
-        if (existingRule == ApprovalAction.ALLOW_ALWAYS) return ApprovalAction.ALLOW_ALWAYS
-        if (existingRule == ApprovalAction.DENY_ALWAYS) return ApprovalAction.DENY_ALWAYS
+        if (!forceAsk) {
+            val existingRule = checkRule(toolName, arguments)
+            if (existingRule == ApprovalAction.ALLOW_ALWAYS) return ApprovalAction.ALLOW_ALWAYS
+            if (existingRule == ApprovalAction.DENY_ALWAYS) return ApprovalAction.DENY_ALWAYS
+        }
 
         val requestId = UUID.randomUUID().toString()
         val pending = PendingToolApproval(

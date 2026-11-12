@@ -11,6 +11,10 @@ import com.lin.hippyagent.core.security.InputGuard
 import com.lin.hippyagent.core.security.RiskLevel
 import com.lin.hippyagent.core.security.SecuritySpanReporter
 import com.lin.hippyagent.core.security.injection.InjectionDetector
+import com.lin.hippyagent.core.security.provenance.GateAction
+import com.lin.hippyagent.core.security.provenance.ProvenanceConfig
+import com.lin.hippyagent.core.security.provenance.ProvenancePipeline
+import com.lin.hippyagent.core.security.provenance.ProvenanceTracker
 import com.lin.hippyagent.core.tools.ToolCall
 import com.lin.hippyagent.core.tools.ToolContext
 import com.lin.hippyagent.core.tools.ToolInputRepair
@@ -219,9 +223,16 @@ internal suspend fun Agent.handleToolCalls(
             }
             sessionStore.addMessage(sessionId, MessageRole.TOOL, resultContent, toolName = toolCall.function.name, senderId = profile.agentId)
             Timber.d("Tool result: toolCallId=${toolCall.id}, name=${toolCall.function.name}, content=${resultContent.take(50)}")
+            var injectionHit: ProvenancePipeline.InjectionHit? = null
             val llmToolContent = if (inputGuard != null && traceId != null) {
                 val guardedToolOutput = inputGuard.guard(resultContent, InjectionDetector.DetectionResult.Source.TOOL_OUTPUT)
                 for (detection in guardedToolOutput.detections) {
+                    if (detection.type == InputGuard.Detection.DetectionType.INJECTION_DETECTED) {
+                        injectionHit = ProvenancePipeline.InjectionHit(
+                            ruleId = detection.ruleId ?: "INJECTION",
+                            snippet = detection.matchedSnippet ?: ""
+                        )
+                    }
                     SecuritySpanReporter.report(
                         type = when (detection.type) {
                             InputGuard.Detection.DetectionType.PII_MASKED -> SecuritySpanReporter.SecurityEventType.PII_MASKED
@@ -240,6 +251,14 @@ internal suspend fun Agent.handleToolCalls(
             } else {
                 resultContent
             }
+            // 溯源：本轮读过哪些外部内容（含隐藏指令证据），供后续出站动作判定
+            ProvenancePipeline.observeToolResult(
+                toolName = toolCall.function.name,
+                arguments = null,
+                resultText = resultContent,
+                provenance = ProvenanceTracker.forSession(sessionId),
+                knownHit = injectionHit
+            )
             messages.add(ModelMessage(
                 role = "tool",
                 content = llmToolContent,
@@ -284,6 +303,55 @@ internal suspend fun Agent.executeToolCall(
                 toolName = toolCall.function.name,
                 arguments = resolvedArguments
             )
+
+            // 出站审批：本轮读过外部内容 → 持久化/外发动作强制二次确认；疑似外泄地址直接拦截
+            val provenanceGate = ProvenancePipeline.beforeToolCall(
+                toolName = toolCall.function.name,
+                arguments = resolvedArguments,
+                provenance = ProvenanceTracker.forSession(sessionId),
+                config = ProvenanceConfig()
+            )
+            when (provenanceGate.action) {
+                GateAction.BLOCK -> {
+                    Timber.w("Provenance gate blocked: ${toolCall.function.name}, reason=${provenanceGate.reason}")
+                    return ToolResult(
+                        callId = toolCall.id,
+                        success = false,
+                        output = "已拦截疑似外泄操作: ${provenanceGate.reason}",
+                        error = "EXFIL_BLOCKED: ${provenanceGate.reason}"
+                    )
+                }
+                GateAction.REQUIRE_APPROVAL -> {
+                    val approver = approvalManager ?: return ToolResult(
+                        callId = toolCall.id,
+                        success = false,
+                        output = "本轮读过外部内容，此操作需要审批，但当前无审批管理器: ${provenanceGate.reason}",
+                        error = "BLOCKED_NO_APPROVAL_MANAGER: ${provenanceGate.reason}"
+                    )
+                    // forceAsk：不受「始终允许」规则豁免，避免一次旧授权放开受污染轮次
+                    val action = approver.requestApproval(
+                        toolName = toolCall.function.name,
+                        arguments = resolvedArguments,
+                        riskLevel = RiskLevel.HIGH,
+                        findings = emptyList(),
+                        sessionId = sessionId,
+                        agentId = profile.agentId,
+                        forceAsk = true
+                    )
+                    if (action == com.lin.hippyagent.core.security.ApprovalAction.DENY_ONCE ||
+                        action == com.lin.hippyagent.core.security.ApprovalAction.DENY_ALWAYS
+                    ) {
+                        Timber.w("Provenance approval denied: ${toolCall.function.name}, action=$action")
+                        return ToolResult(
+                            callId = toolCall.id,
+                            success = false,
+                            output = "用户拒绝了此操作: ${provenanceGate.reason}",
+                            error = "DENIED_BY_USER: ${provenanceGate.reason}"
+                        )
+                    }
+                }
+                GateAction.ALLOW -> Unit
+            }
 
             toolGuardian?.let { guardian ->
                 val workspaceDir = java.io.File(storageManager.getWorkingDir(), "workspaces/${profile.agentId}")

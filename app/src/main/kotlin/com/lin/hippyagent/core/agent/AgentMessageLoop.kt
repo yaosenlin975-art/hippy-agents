@@ -10,6 +10,7 @@ import com.lin.hippyagent.core.security.SecuritySpanReporter
 import com.lin.hippyagent.core.security.injection.InjectionDetector
 import com.lin.hippyagent.core.security.output.OutputValidator
 import com.lin.hippyagent.core.security.pii.PiiMasker
+import com.lin.hippyagent.core.security.provenance.ProvenanceTracker
 import com.lin.hippyagent.core.trace.SpanCollector
 import com.lin.hippyagent.core.trace.SpanType
 import com.lin.hippyagent.core.trace.TraceContextElement
@@ -74,6 +75,8 @@ internal suspend fun Agent.doProcessMessage(
         val traceId = coroutineContext[TraceContextElement]?.traceId ?: UUID.randomUUID().toString()
         val piiMasker = PiiMasker()
         val inputGuard = InputGuard(piiMasker, traceId)
+        // 新的一轮：上一轮读到的不可信内容不得影响本轮出站审批
+        ProvenanceTracker.reset(sessionId)
         val outputValidator = OutputValidator(piiMasker)
         var consecutiveValidationFailures = 0
 
@@ -397,6 +400,8 @@ internal suspend fun Agent.runLoopOnDeviceOnly(
         val traceId = coroutineContext[TraceContextElement]?.traceId ?: UUID.randomUUID().toString()
         val piiMasker = PiiMasker()
         val inputGuard = InputGuard(piiMasker, traceId)
+        // 新的一轮：上一轮读到的不可信内容不得影响本轮出站审批
+        ProvenanceTracker.reset(sessionId)
         val outputValidator = OutputValidator(piiMasker)
         var consecutiveValidationFailures = 0
 
