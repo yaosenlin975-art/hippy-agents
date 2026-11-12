@@ -27,6 +27,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import com.lin.hippyagent.R
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.semantics
 
 @Immutable
 data class CronJobUiItem(
@@ -557,7 +558,7 @@ private fun CronJobCard(
                         onCheckedChange = onToggle,
                         modifier = Modifier.height(24.dp)
                     )
-                    IconButton(onClick = onDelete, modifier = Modifier.size(32.dp)) {
+                    IconButton(onClick = onDelete, modifier = Modifier.size(32.dp).semantics(mergeDescendants = true) {}) {
                         Icon(
                             Icons.Default.Delete,
                             contentDescription = stringResource(R.string.delete),

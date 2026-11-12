@@ -42,6 +42,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.semantics.semantics
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.lin.hippyagent.R
@@ -274,7 +275,7 @@ fun EnvVarsScreen(
                                 }
                                 IconButton(
                                     onClick = { viewModel.delete(item.key) },
-                                    modifier = Modifier.size(32.dp)
+                                    modifier = Modifier.size(32.dp).semantics(mergeDescendants = true) {}
                                 ) {
                                     Icon(Icons.Default.Delete, stringResource(R.string.delete), tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp))
                                 }

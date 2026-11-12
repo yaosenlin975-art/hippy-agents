@@ -32,6 +32,7 @@ import com.lin.hippyagent.core.skill.curator.skillopt.SkillAuditRecord
 import com.lin.hippyagent.ui.components.HippyTopBar
 import com.lin.hippyagent.R
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.semantics
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import timber.log.Timber
@@ -289,7 +290,8 @@ fun SkillPoolScreen(
                                 Text("v${skill.version}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                             if (!skill.isBuiltin) {
-                                IconButton(onClick = { showDeleteDialog = skill }) {
+                                IconButton(onClick = { showDeleteDialog = skill },
+                                    modifier = Modifier.semantics(mergeDescendants = true) {}) {
                                     Icon(Icons.Default.Delete, stringResource(R.string.delete), tint = MaterialTheme.colorScheme.error)
                                 }
                             }

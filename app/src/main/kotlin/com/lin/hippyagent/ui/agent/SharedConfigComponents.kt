@@ -517,7 +517,7 @@ fun SkillsManagementSheet(
                                         visibilities = visibilities - skillId
                                         onUpdateSkills(skills - skillId)
                                     },
-                                    modifier = Modifier.size(32.dp)
+                                    modifier = Modifier.size(32.dp).semantics(mergeDescendants = true) {}
                                 ) {
                                     Icon(
                                         Icons.Default.Delete,
@@ -1070,7 +1070,7 @@ fun CoreFileItem(
             )
             IconButton(
                 onClick = { showDeleteConfirm = true },
-                modifier = Modifier.size(32.dp)
+                modifier = Modifier.size(32.dp).semantics(mergeDescendants = true) {}
             ) {
                 Icon(
                     Icons.Default.Delete,

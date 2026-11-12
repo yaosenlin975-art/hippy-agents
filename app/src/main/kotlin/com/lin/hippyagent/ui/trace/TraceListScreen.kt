@@ -12,6 +12,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.semantics.semantics
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.lin.hippyagent.R
 import com.lin.hippyagent.data.TraceSummaryRow
@@ -36,7 +37,8 @@ fun TraceListScreen(
                 title = { Text(stringResource(R.string.trace_list_title)) },
                 actions = {
                     TextButton(onClick = onOpenStats) { Text(stringResource(R.string.trace_statistics)) }
-                    IconButton(onClick = { viewModel.clearAllTraces() }) {
+                    IconButton(onClick = { viewModel.clearAllTraces() },
+                        modifier = Modifier.semantics(mergeDescendants = true) {}) {
                         Icon(Icons.Default.Delete, contentDescription = stringResource(R.string.trace_clear))
                     }
                 }

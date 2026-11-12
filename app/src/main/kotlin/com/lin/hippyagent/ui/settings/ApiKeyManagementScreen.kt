@@ -44,6 +44,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.semantics.semantics
 import com.lin.hippyagent.R
 import com.lin.hippyagent.core.storage.SecureStorage
 
@@ -170,7 +171,8 @@ private fun ApiKeyCard(
                     contentDescription = if (showKey) stringResource(R.string.api_key_hide) else stringResource(R.string.api_key_show)
                 )
             }
-            IconButton(onClick = onDelete) {
+            IconButton(onClick = onDelete,
+                modifier = Modifier.semantics(mergeDescendants = true) {}) {
                 Icon(
                     imageVector = Icons.Default.Delete,
                     contentDescription = stringResource(R.string.delete),

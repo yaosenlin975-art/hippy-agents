@@ -57,6 +57,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.semantics.semantics
 import com.lin.hippyagent.R
 import com.lin.hippyagent.core.agent.collaboration.AcpRemoteServer
 import com.lin.hippyagent.core.agent.collaboration.DiscoveredAgent
@@ -201,7 +202,7 @@ private fun ServerCard(
                     IconButton(onClick = onEdit, modifier = Modifier.size(32.dp)) {
                         Icon(Icons.Default.Edit, stringResource(R.string.edit), modifier = Modifier.size(16.dp))
                     }
-                    IconButton(onClick = onDelete, modifier = Modifier.size(32.dp)) {
+                    IconButton(onClick = onDelete, modifier = Modifier.size(32.dp).semantics(mergeDescendants = true) {}) {
                         Icon(Icons.Default.Delete, stringResource(R.string.delete), modifier = Modifier.size(16.dp),
                             tint = MaterialTheme.colorScheme.error)
                     }

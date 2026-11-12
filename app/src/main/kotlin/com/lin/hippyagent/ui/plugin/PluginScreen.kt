@@ -37,6 +37,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.semantics
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.lin.hippyagent.core.plugin.PluginManager
@@ -154,7 +155,8 @@ private fun PluginCard(manifest: PluginManifest, onDelete: () -> Unit) {
                         Text(manifest.description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
-                IconButton(onClick = onDelete) {
+                IconButton(onClick = onDelete,
+                    modifier = Modifier.semantics(mergeDescendants = true) {}) {
                     Icon(Icons.Default.Delete, contentDescription = stringResource(R.string.delete), tint = MaterialTheme.colorScheme.error)
                 }
             }

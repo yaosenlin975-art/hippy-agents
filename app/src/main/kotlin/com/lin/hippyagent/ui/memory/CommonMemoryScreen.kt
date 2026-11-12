@@ -52,6 +52,7 @@ import com.lin.hippyagent.core.memory.commonmemory.BrainMemoryType
 import com.lin.hippyagent.core.memory.commonmemory.CommonMemoryEntry
 import com.lin.hippyagent.ui.components.HippyTopBar
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.semantics
 import com.lin.hippyagent.R
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -240,7 +241,7 @@ private fun MemoryCard(
                 var showDeleteDialog by remember { mutableStateOf(false) }
                 IconButton(
                     onClick = { showDeleteDialog = true },
-                    modifier = Modifier.size(24.dp)
+                    modifier = Modifier.size(24.dp).semantics(mergeDescendants = true) {}
                 ) {
                     Icon(
                         Icons.Default.Delete,

@@ -14,6 +14,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.semantics.semantics
 import com.lin.hippyagent.R
 import com.lin.hippyagent.core.agent.QueuedMessage
 
@@ -96,7 +97,7 @@ private fun QueueItemRow(
             IconButton(onClick = onMoveDown, enabled = index < totalCount - 1, modifier = Modifier.size(28.dp)) {
                 Icon(Icons.Default.ArrowDownward, contentDescription = stringResource(R.string.common_down), modifier = Modifier.size(16.dp))
             }
-            IconButton(onClick = onRemove, modifier = Modifier.size(28.dp)) {
+            IconButton(onClick = onRemove, modifier = Modifier.size(28.dp).semantics(mergeDescendants = true) {}) {
                 Icon(Icons.Default.Delete, contentDescription = stringResource(R.string.delete), modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.error)
             }
         }

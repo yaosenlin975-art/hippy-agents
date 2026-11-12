@@ -57,6 +57,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.semantics.semantics
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.lin.hippyagent.R
 import com.lin.hippyagent.ui.chat.ModelSwitchSheet
@@ -142,7 +143,8 @@ fun AgentConfigScreen(
                 onBackClick = onBackClick,
                 actions = {
                     if (uiState.agent?.isDefault != true) {
-                        IconButton(onClick = { showDeleteDialog = true }) {
+                        IconButton(onClick = { showDeleteDialog = true },
+                            modifier = Modifier.semantics(mergeDescendants = true) {}) {
                             Icon(
                                 Icons.Default.Delete,
                                 contentDescription = stringResource(R.string.delete),

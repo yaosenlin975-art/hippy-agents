@@ -53,6 +53,7 @@ import com.lin.hippyagent.core.model.ModelConfig
 import com.lin.hippyagent.core.model.ModelProvider
 import com.lin.hippyagent.R
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.semantics
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -401,7 +402,8 @@ private fun ModelCard(
                         tint = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-                IconButton(onClick = onDelete) {
+                IconButton(onClick = onDelete,
+                    modifier = Modifier.semantics(mergeDescendants = true) {}) {
                     Icon(
                         imageVector = Icons.Default.Delete,
                         contentDescription = stringResource(R.string.delete),
