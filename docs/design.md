@@ -630,7 +630,11 @@
   1. 展示可用语言列表（中文、English、日本語、한국어）
   2. 选择语言后重启应用生效
   3. LanguageManager.kt P0 修复：SharedPreferences key 统一为 `hippy_settings/language`
-   4. 多语言适配现状（2026-08-06 实测，随多语言提取批次持续增长）：`values/strings.xml` 1916 条、`values-en/strings.xml` 1878 条、`values-ja/strings.xml` 与 `values-ko/strings.xml` 各 1808 条（WS-10 全部批次 QA 验收通过后，清理 19 个无引用的死 key 后的已提交计数；工作树另有在途新增 key 未计入），`values-ja` / `values-ko` 目录均已存在，四种语言静态文字资源齐备；core 层展示文本（StorageManager 路径显示、TaskStatus 状态名）仍为中文硬编码，已记录另开 issue 跟踪。
+   4. 多语言适配现状（2026-11-12 实测）：`values/strings.xml` 1935 条，`values-en/strings.xml` 1935 条、`values-ja/strings.xml` 1935 条、`values-ko/strings.xml` 1935 条，四语 key 集合完全一致、缺失均为 0；`values-ja` / `values-ko` 目录均已存在，四种语言静态文字资源齐备。复算命令（仓库根执行）：
+     ```
+     node -e "const fs=require('fs');const r=p=>new Set([...fs.readFileSync(p,'utf8').matchAll(/name=\"([^\"]+)\"/g)].map(m=>m[1]));const b=r('app/src/main/res/values/strings.xml');console.log('base',b.size);for(const d of ['values-en','values-ja','values-ko']){const s=r('app/src/main/res/'+d+'/strings.xml');console.log(d,s.size,'missing',[...b].filter(k=>!s.has(k)).length)}"
+     ```
+     core 层展示文本（StorageManager 路径显示、TaskStatus 状态名）仍为中文硬编码，已记录另开 issue 跟踪。
 - **输入规则**：语言选择
 - **输出结果**：语言切换，界面静态文字多语言适配
 
