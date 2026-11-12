@@ -22,6 +22,49 @@ private fun resolveFilePath(originalPath: String, ctx: ToolContext): String? {
     return inWorkspace.absolutePath
 }
 
+/** 用临时文件原子替换目标文件；File.renameTo 在 Windows 上无法覆盖已存在文件，统一走 Files.move。 */
+private fun replaceWithTempFile(tempFile: File, target: File): Boolean {
+    return try {
+        java.nio.file.Files.move(
+            tempFile.toPath(),
+            target.toPath(),
+            java.nio.file.StandardCopyOption.REPLACE_EXISTING
+        )
+        true
+    } catch (e: Exception) {
+        Timber.w(e, "replace failed for ${target.absolutePath}")
+        false
+    }
+}
+
+/** 文件观察记录的会话键：无 sessionId 时归入默认桶（工具实例为进程单例）。 */
+private fun ToolContext.observationKey(): String =
+    sessionId.ifBlank { DEFAULT_OBSERVATION_SESSION }
+
+internal const val DEFAULT_OBSERVATION_SESSION = "default"
+
+/** 写前版本校验：未读 → FS_NOT_OBSERVED；读后又被改动 → FILE_CHANGED。 */
+internal fun checkObservedVersion(
+    sessionKey: String,
+    path: String,
+    current: FileVersion
+): ToolResult? {
+    val observed = FileObservationRegistry.shared.observedVersion(sessionKey, path)
+        ?: return ToolResult(
+            "",
+            false,
+            error = "FS_NOT_OBSERVED: $path 尚未读取，禁止直接写入。请先用 read_file 读取后再试。"
+        )
+    if (observed != current) {
+        return ToolResult(
+            "",
+            false,
+            error = "FILE_CHANGED: $path 在读取后已被修改（当前 ${current.summary()}，已读 ${observed.summary()}）。请重新 read_file 后再写入。"
+        )
+    }
+    return null
+}
+
 class ReadFileTool(private val fileLockManager: FileLockManager? = null) : Tool() {
     override val definition = ToolDefinition(
         name = "read_file",
@@ -48,14 +91,25 @@ class ReadFileTool(private val fileLockManager: FileLockManager? = null) : Tool(
         )
     )
 
-    override suspend fun execute(arguments: Map<String, Any>): ToolResult {
+    override suspend fun execute(arguments: Map<String, Any>): ToolResult =
+        executeInternal(arguments, DEFAULT_OBSERVATION_SESSION)
+
+    override suspend fun execute(ctx: ToolContext, args: Map<String, Any>): ToolResult {
+        val originalPath = getRequiredArgument(args, "file_path")
+        val resolved = resolveFilePath(originalPath, ctx)
+            ?: return ToolResult(args["callId"] as? String ?: "", false, error = "Path escapes workspace: $originalPath")
+        val newArgs = args.toMutableMap().also { it["file_path"] = resolved }
+        return executeInternal(newArgs, ctx.observationKey())
+    }
+
+    private suspend fun executeInternal(arguments: Map<String, Any>, sessionKey: String): ToolResult {
         val filePath = getRequiredArgument(arguments, "file_path")
         val callId = arguments["callId"] as? String ?: ""
         val startLine = (arguments["start_line"] as? Number)?.toInt()
         val endLine = (arguments["end_line"] as? Number)?.toInt()
 
         val readFn: (String, String) -> ToolResult = { path, id ->
-            doRead(path, id, startLine, endLine)
+            doRead(path, id, startLine, endLine, sessionKey)
         }
 
         if (fileLockManager != null) {
@@ -66,16 +120,14 @@ class ReadFileTool(private val fileLockManager: FileLockManager? = null) : Tool(
         return readFn(filePath, callId)
     }
 
-    override suspend fun execute(ctx: ToolContext, args: Map<String, Any>): ToolResult {
-        val originalPath = getRequiredArgument(args, "file_path")
-        val resolved = resolveFilePath(originalPath, ctx)
-            ?: return ToolResult(args["callId"] as? String ?: "", false, error = "Path escapes workspace: $originalPath")
-        val newArgs = args.toMutableMap().also { it["file_path"] = resolved }
-        return execute(newArgs)
-    }
 
-
-    private fun doRead(path: String, callId: String, startLine: Int? = null, endLine: Int? = null): ToolResult {
+    private fun doRead(
+        path: String,
+        callId: String,
+        startLine: Int? = null,
+        endLine: Int? = null,
+        sessionKey: String = DEFAULT_OBSERVATION_SESSION
+    ): ToolResult {
         return try {
             val file = File(path)
             if (!file.exists()) {
@@ -84,6 +136,8 @@ class ReadFileTool(private val fileLockManager: FileLockManager? = null) : Tool(
                 ToolResult(callId, false, error = "Cannot read file: $path")
             } else {
                 val allText = file.readText()
+                // 记录「已读版本」，供后续 write/edit 做版本校验
+                FileVersion.of(file)?.let { FileObservationRegistry.shared.observe(sessionKey, path, it) }
                 if (startLine == null && endLine == null) {
                     ToolResult(callId, true, allText)
                 } else {
@@ -135,32 +189,44 @@ class WriteFileTool(private val context: Context, private val fileLockManager: F
         }
     }
 
-    override suspend fun execute(arguments: Map<String, Any>): ToolResult {
-        val rawPath = getRequiredArgument(arguments, "file_path")
-        val content = getRequiredArgument(arguments, "content")
-        val callId = arguments["callId"] as? String ?: ""
-        val path = resolvePath(rawPath)
-
-        if (fileLockManager != null) {
-            return fileLockManager.withWriteLock(path) {
-                doWrite(path, content, callId)
-            } ?: ToolResult(callId, false, error = "File lock timeout for $path")
-        }
-        return doWrite(path, content, callId)
-    }
+    override suspend fun execute(arguments: Map<String, Any>): ToolResult =
+        executeInternal(arguments, DEFAULT_OBSERVATION_SESSION)
 
     override suspend fun execute(ctx: ToolContext, args: Map<String, Any>): ToolResult {
         val originalPath = getRequiredArgument(args, "file_path")
         val resolved = resolveFilePath(originalPath, ctx)
             ?: return ToolResult(args["callId"] as? String ?: "", false, error = "Path escapes workspace: $originalPath")
         val newArgs = args.toMutableMap().also { it["file_path"] = resolved }
-        return execute(newArgs)
+        return executeInternal(newArgs, ctx.observationKey())
+    }
+
+    private suspend fun executeInternal(arguments: Map<String, Any>, sessionKey: String): ToolResult {
+        val rawPath = getRequiredArgument(arguments, "file_path")
+        val content = getRequiredArgument(arguments, "content")
+        val callId = arguments["callId"] as? String ?: ""
+        val path = resolvePath(rawPath)
+
+        val writeFn: (String, String) -> ToolResult = { p, id ->
+            doWrite(p, content, id, sessionKey)
+        }
+
+        if (fileLockManager != null) {
+            return fileLockManager.withWriteLock(path) {
+                writeFn(path, callId)
+            } ?: ToolResult(callId, false, error = "File lock timeout for $path")
+        }
+        return writeFn(path, callId)
     }
 
 
-    private fun doWrite(path: String, content: String, callId: String): ToolResult {
+    private fun doWrite(path: String, content: String, callId: String, sessionKey: String): ToolResult {
         return try {
             val file = File(path)
+            // 覆盖已存在文件前必须先读且版本一致，防止静默覆盖他人/子 Agent 的改动
+            val existingVersion = FileVersion.of(file)
+            if (existingVersion != null) {
+                checkObservedVersion(sessionKey, path, existingVersion)?.let { return it }
+            }
             val parentDir = file.parentFile
             if (parentDir != null && !parentDir.exists()) {
                 parentDir.mkdirs()
@@ -182,11 +248,12 @@ class WriteFileTool(private val context: Context, private val fileLockManager: F
             }
 
             val tempFile = File("$path.tmp")
-            tempFile.writeText(content)
-            if (!tempFile.renameTo(file)) {
+            tempFile.writeBytes(content.toByteArray(Charsets.UTF_8))
+            if (!replaceWithTempFile(tempFile, file)) {
                 tempFile.delete()
-                return ToolResult(callId, false, error = "Failed to write file: rename failed for $path")
+                return ToolResult(callId, false, error = "Failed to write file: replace failed for $path")
             }
+            FileVersion.of(file)?.let { FileObservationRegistry.shared.observe(sessionKey, path, it) }
             ToolResult(callId, true, output = output)
         } catch (e: Exception) {
             ToolResult(callId, false, error = "Failed to write file: ${e.message}")
@@ -220,7 +287,18 @@ class EditFileTool(private val fileLockManager: FileLockManager? = null) : Tool(
         )
     )
 
-    override suspend fun execute(arguments: Map<String, Any>): ToolResult {
+    override suspend fun execute(arguments: Map<String, Any>): ToolResult =
+        executeInternal(arguments, DEFAULT_OBSERVATION_SESSION)
+
+    override suspend fun execute(ctx: ToolContext, args: Map<String, Any>): ToolResult {
+        val originalPath = getRequiredArgument(args, "file_path")
+        val resolved = resolveFilePath(originalPath, ctx)
+            ?: return ToolResult(args["callId"] as? String ?: "", false, error = "Path escapes workspace: $originalPath")
+        val newArgs = args.toMutableMap().also { it["file_path"] = resolved }
+        return executeInternal(newArgs, ctx.observationKey())
+    }
+
+    private suspend fun executeInternal(arguments: Map<String, Any>, sessionKey: String): ToolResult {
         val mapped = arguments.toMutableMap()
         if (!mapped.containsKey("old_text") && mapped.containsKey("old_string")) mapped["old_string"]?.let { mapped["old_text"] = it }
         if (!mapped.containsKey("new_text") && mapped.containsKey("new_string")) mapped["new_string"]?.let { mapped["new_text"] = it }
@@ -229,55 +307,55 @@ class EditFileTool(private val fileLockManager: FileLockManager? = null) : Tool(
         val newText = getRequiredArgument(mapped, "new_text")
         val callId = arguments["callId"] as? String ?: ""
 
+        val editFn: (String, String) -> ToolResult = { path, id ->
+            doEdit(path, oldText, newText, id, sessionKey)
+        }
+
         if (fileLockManager != null) {
             return fileLockManager.withWriteLock(filePath) {
-                doEdit(filePath, oldText, newText, callId)
+                editFn(filePath, callId)
             } ?: ToolResult(callId, false, error = "File lock timeout for $filePath")
         }
-        return doEdit(filePath, oldText, newText, callId)
-    }
-
-    override suspend fun execute(ctx: ToolContext, args: Map<String, Any>): ToolResult {
-        val originalPath = getRequiredArgument(args, "file_path")
-        val resolved = resolveFilePath(originalPath, ctx)
-            ?: return ToolResult(args["callId"] as? String ?: "", false, error = "Path escapes workspace: $originalPath")
-        val newArgs = args.toMutableMap().also { it["file_path"] = resolved }
-        return execute(newArgs)
+        return editFn(filePath, callId)
     }
 
 
-    private fun doEdit(filePath: String, oldText: String, newText: String, callId: String): ToolResult {
+    private fun doEdit(filePath: String, oldText: String, newText: String, callId: String, sessionKey: String): ToolResult {
         return try {
             val file = File(filePath)
             if (!file.exists()) {
-                return ToolResult(callId, false, error = "File not found: $filePath")
+                return ToolResult(callId, false, error = "FS_NOT_FOUND: File not found: $filePath")
             }
+            val currentVersion = FileVersion.of(file)
+                ?: return ToolResult(callId, false, error = "FS_NOT_FOUND: File not found: $filePath")
+            // 精确编辑前必须已读且版本一致
+            checkObservedVersion(sessionKey, filePath, currentVersion)?.let { return it }
+
             val content = file.readText()
-            val normalizedContent = content.replace("\r\n", "\n").replace("\r", "\n")
-            val normalizedOldText = oldText.replace("\r\n", "\n").replace("\r", "\n")
-            if (normalizedOldText !in normalizedContent) {
-                val preview = content.take(500)
-                return ToolResult(callId, false, error = "Text not found in file. Please read the file first with read_file, then copy the exact text to old_text. File preview: $preview")
-            }
-            val oldTextStart = normalizedContent.indexOf(normalizedOldText)
-            val lineBefore = normalizedContent.substring(0, oldTextStart).count { it == '\n' }
-            val oldLineCount = normalizedOldText.count { it == '\n' } + 1
-            val newLineCount = newText.count { it == '\n' } + 1
+            val outcome = FileEditEngine.apply(content, oldText, newText)
+                ?: run {
+                    val preview = content.take(500)
+                    return ToolResult(callId, false, error = "Text not found in file. Please read the file first with read_file, then copy the exact text to old_text. File preview: $preview")
+                }
 
-            val newContent = if (oldText in content) {
-                content.replaceFirst(oldText, newText)
-            } else {
-                normalizedContent.replaceFirst(normalizedOldText, newText)
-            }
             val tempFile = File("$filePath.tmp")
-            tempFile.writeText(newContent)
-            if (!tempFile.renameTo(file)) {
+            tempFile.writeBytes(outcome.content.toByteArray(Charsets.UTF_8))
+            if (!replaceWithTempFile(tempFile, file)) {
                 tempFile.delete()
-                return ToolResult(callId, false, error = "Failed to edit file: rename failed for $filePath")
+                return ToolResult(callId, false, error = "Failed to edit file: replace failed for $filePath")
             }
+            FileVersion.of(file)?.let { FileObservationRegistry.shared.observe(sessionKey, filePath, it) }
 
-            val diffOutput = buildDiffOutput(filePath, lineBefore + 1, oldLineCount, newLineCount, normalizedOldText, newText)
-            ToolResult(callId, true, output = diffOutput)
+            val diffOutput = buildDiffOutput(
+                filePath,
+                outcome.fromLine,
+                outcome.oldLineCount,
+                outcome.newLineCount,
+                outcome.matchedText,
+                outcome.appliedText
+            )
+            val summary = "\n\n(替换 ${outcome.replaced}/${outcome.matchCount} 处，+${outcome.added} -${outcome.deleted}，匹配层级 ${outcome.tier})"
+            ToolResult(callId, true, output = diffOutput + summary)
         } catch (e: Exception) {
             ToolResult(callId, false, error = "Failed to edit file: ${e.message}")
         }
