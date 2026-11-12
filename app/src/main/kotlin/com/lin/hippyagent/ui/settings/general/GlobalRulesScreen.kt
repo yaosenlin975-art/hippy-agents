@@ -14,6 +14,7 @@ import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -29,6 +30,7 @@ import androidx.lifecycle.viewModelScope
 import com.lin.hippyagent.core.storage.ConfigStorage
 import com.lin.hippyagent.R
 import com.lin.hippyagent.ui.components.HippyTopBar
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -36,6 +38,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 
 @Immutable
@@ -52,31 +55,35 @@ class GlobalRulesViewModel(
     private val _uiState = MutableStateFlow(GlobalRulesUiState())
     val uiState: StateFlow<GlobalRulesUiState> = _uiState.asStateFlow()
     private var saveJob: Job? = null
+    private var dirty = false
 
     init {
-        loadRules()
+        viewModelScope.launch {
+            val rules = withContext(Dispatchers.IO) { readRules() }
+            _uiState.update { it.copy(rules = rules, isLoading = false) }
+        }
     }
 
-    private fun loadRules() {
-        var rules = configStorage.getString("global_rules", "")
-        if (rules.isBlank()) {
-            // 首次安装：从 assets 读取默认全局规则
-            rules = try {
-                application.assets.open("default_global_rules.md")
-                    .bufferedReader()
-                    .use { it.readText() }
-            } catch (e: Exception) {
-                ""
-            }
-            if (rules.isNotBlank()) {
-                configStorage.putString("global_rules", rules)
-            }
+    private fun readRules(): String {
+        val stored = configStorage.getString("global_rules", "")
+        if (stored.isNotBlank()) return stored
+        // 首次安装：从 assets 读取默认全局规则
+        val defaults = try {
+            application.assets.open("default_global_rules.md")
+                .bufferedReader()
+                .use { it.readText() }
+        } catch (e: Exception) {
+            ""
         }
-        _uiState.update { it.copy(rules = rules, isLoading = false) }
+        if (defaults.isNotBlank()) {
+            configStorage.putString("global_rules", defaults)
+        }
+        return defaults
     }
 
     fun updateRules(rules: String) {
         _uiState.update { it.copy(rules = rules) }
+        dirty = true
         debouncedSave()
     }
 
@@ -85,8 +92,17 @@ class GlobalRulesViewModel(
         saveJob = viewModelScope.launch {
             delay(1500L)
             configStorage.putString("global_rules", _uiState.value.rules)
+            dirty = false
             _uiState.update { it.copy(saveSuccess = true) }
         }
+    }
+
+    /** 页面退出时补写尚未落盘的最后一次编辑，避免 debounce 窗口内丢改动。 */
+    fun flushPendingSave() {
+        if (!dirty) return
+        saveJob?.cancel()
+        configStorage.putString("global_rules", _uiState.value.rules)
+        dirty = false
     }
 
     fun clearSaveSuccess() {
@@ -104,6 +120,10 @@ fun GlobalRulesScreen(
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     val context = LocalContext.current
+
+    DisposableEffect(Unit) {
+        onDispose { viewModel.flushPendingSave() }
+    }
 
     LaunchedEffect(uiState.saveSuccess) {
         if (uiState.saveSuccess) {
