@@ -190,22 +190,32 @@ class SshServerTool(
             return ToolResult(callId, false, error = "Password is required for add_user action")
         }
 
+        val user = username.trim()
+        if (!SshUserInput.isValidUsername(user)) {
+            return ToolResult(callId, false, error = SshUserInput.USERNAME_ERROR)
+        }
+        if (!SshUserInput.isValidPassword(password)) {
+            return ToolResult(callId, false, error = SshUserInput.PASSWORD_ERROR)
+        }
+
+        // 用户名/密码经完整单引号转义后再拼入 shell，密码通过 stdin 交给 chpasswd
+        val credential = SshUserInput.shellQuote("$user:$password")
         // 创建用户
         val (exitCode, output) = linuxManager.exec(
-            "useradd -m -s /bin/bash $username 2>/dev/null && echo '$username:$password' | chpasswd",
+            "useradd -m -s /bin/bash ${SshUserInput.shellQuote(user)} 2>/dev/null && printf '%s\\n' $credential | chpasswd",
             timeout = 10000
         )
 
         return if (exitCode == 0) {
-            ToolResult(callId, true, output = "User '$username' created successfully")
+            ToolResult(callId, true, output = "User '$user' created successfully")
         } else {
             // 用户可能已存在，尝试更新密码
             val (updateExit, updateOutput) = linuxManager.exec(
-                "echo '$username:$password' | chpasswd",
+                "printf '%s\\n' $credential | chpasswd",
                 timeout = 5000
             )
             if (updateExit == 0) {
-                ToolResult(callId, true, output = "User '$username' password updated")
+                ToolResult(callId, true, output = "User '$user' password updated")
             } else {
                 ToolResult(callId, false, error = "Failed to create/update user: $output")
             }
@@ -220,16 +230,45 @@ class SshServerTool(
             return ToolResult(callId, false, error = "Username is required for remove_user action")
         }
 
+        val user = username.trim()
+        if (!SshUserInput.isValidUsername(user)) {
+            return ToolResult(callId, false, error = SshUserInput.USERNAME_ERROR)
+        }
+
+        val quotedUser = SshUserInput.shellQuote(user)
         val (exitCode, output) = linuxManager.exec(
-            "userdel -r $username 2>/dev/null || userdel $username 2>/dev/null",
+            "userdel -r $quotedUser 2>/dev/null || userdel $quotedUser 2>/dev/null",
             timeout = 5000
         )
 
         return if (exitCode == 0) {
-            ToolResult(callId, true, output = "User '$username' removed successfully")
+            ToolResult(callId, true, output = "User '$user' removed successfully")
         } else {
             ToolResult(callId, false, error = "Failed to remove user: $output")
         }
     }
+}
+
+/**
+ * SSH 用户入参校验与 shell 转义：拒绝注入样例，避免 PRoot root 下的任意命令执行。
+ */
+internal object SshUserInput {
+
+    private val USERNAME_REGEX = Regex("^[A-Za-z_][A-Za-z0-9._-]{0,31}$")
+
+    const val USERNAME_ERROR =
+        "Invalid username: use 1-32 chars [A-Za-z0-9._-], starting with a letter or underscore"
+
+    const val PASSWORD_ERROR =
+        "Invalid password: must be 1-128 chars without newlines"
+
+    fun isValidUsername(value: String): Boolean = USERNAME_REGEX.matches(value)
+
+    fun isValidPassword(value: String): Boolean =
+        value.isNotBlank() && value.length <= 128 && !value.contains('\n') && !value.contains('\r')
+
+    /** POSIX 单引号转义：' -> '\''，其余字符原样保留在引号内 */
+    fun shellQuote(value: String): String =
+        "'" + value.replace("'", "'\\''") + "'"
 }
 
