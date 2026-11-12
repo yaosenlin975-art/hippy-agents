@@ -16,6 +16,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import timber.log.Timber
 
 @Immutable
@@ -40,6 +42,9 @@ class HeartbeatViewModel(
     val uiState: StateFlow<HeartbeatUiState> = _uiState.asStateFlow()
 
     private var saveJob: Job? = null
+
+    /** 串行化落盘：debounce 触发的保存与手动保存不再并发写同一份配置。 */
+    private val saveMutex = Mutex()
 
     private fun debouncedSave() {
         saveJob?.cancel()
@@ -180,33 +185,38 @@ class HeartbeatViewModel(
                 intervalUnit = "h"
             )
         }
+        saveConfig()
     }
 
     fun saveConfig() {
         if (_uiState.value.intervalValue < 1) return
         viewModelScope.launch {
-            _uiState.update { it.copy(isSaving = true, errorMessage = null, saveSuccess = false) }
-            try {
-                repository.saveHeartbeatConfig(agentId, _uiState.value.heartbeatConfig)
-                    .onSuccess {
-                        heartbeatScheduler.scheduleHeartbeat(agentId, _uiState.value.heartbeatConfig)
-                        _uiState.update { it.copy(isSaving = false, saveSuccess = true) }
-                    }
-                    .onFailure { e ->
-                        _uiState.update {
-                            it.copy(
-                                isSaving = false,
-                                errorMessage = application.getString(R.string.config_save_failed, e.message)
-                            )
+            saveMutex.withLock {
+                // 在锁内取快照：落盘与调度都用同一份值，且是当前最新编辑
+                val config = _uiState.value.heartbeatConfig
+                _uiState.update { it.copy(isSaving = true, errorMessage = null, saveSuccess = false) }
+                try {
+                    repository.saveHeartbeatConfig(agentId, config)
+                        .onSuccess {
+                            heartbeatScheduler.scheduleHeartbeat(agentId, config)
+                            _uiState.update { it.copy(isSaving = false, saveSuccess = true) }
                         }
+                        .onFailure { e ->
+                            _uiState.update {
+                                it.copy(
+                                    isSaving = false,
+                                    errorMessage = application.getString(R.string.config_save_failed, e.message)
+                                )
+                            }
+                        }
+                } catch (e: Exception) {
+                    Timber.e(e, "Failed to save heartbeat config")
+                    _uiState.update {
+                        it.copy(
+                            isSaving = false,
+                            errorMessage = application.getString(R.string.config_save_failed, e.message)
+                        )
                     }
-            } catch (e: Exception) {
-                Timber.e(e, "Failed to save heartbeat config")
-                _uiState.update {
-                    it.copy(
-                        isSaving = false,
-                        errorMessage = application.getString(R.string.config_save_failed, e.message)
-                    )
                 }
             }
         }
