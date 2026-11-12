@@ -17,25 +17,36 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import timber.log.Timber
+import java.security.SecureRandom
 
 class MCPServer(
     private val toolRegistry: Map<String, Tool>,
-    private val port: Int = 8091
+    private val port: Int = 8091,
+    /** 默认只绑回环；局域网访问必须在调用处显式传 0.0.0.0 并提示风险 */
+    private val bindAddress: String = MCPServerTransport.LOOPBACK_HOST
 ) {
     private var transport: MCPServerTransport? = null
+
+    /** 本次启动生成的一次性 Bearer token，stop() 后清空 */
+    @Volatile
+    var authToken: String? = null
+        private set
 
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
 
     fun start(): Result<Unit> = runCatching {
-        val t = MCPServerTransport(port, ::handleRequest)
+        val token = generateToken()
+        val t = MCPServerTransport(port, ::handleRequest, token, bindAddress)
         t.startServer().getOrThrow()
         transport = t
-        Timber.i("MCP Server started on port $port with ${toolRegistry.size} tools")
+        authToken = token
+        Timber.i("MCP Server started on $bindAddress:$port with ${toolRegistry.size} tools")
     }
 
     fun stop() {
         transport?.stopServer()
         transport = null
+        authToken = null
         Timber.i("MCP Server stopped")
     }
 
@@ -204,5 +215,14 @@ class MCPServer(
             put("code", code)
             put("message", message)
         })
+    }
+
+    companion object {
+        /** 32 字节随机数的 hex，长度 64 */
+        internal fun generateToken(): String {
+            val bytes = ByteArray(32)
+            SecureRandom().nextBytes(bytes)
+            return bytes.joinToString("") { (it.toInt() and 0xff).toString(16).padStart(2, '0') }
+        }
     }
 }
