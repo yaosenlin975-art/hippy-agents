@@ -43,5 +43,7 @@ data class CronTask(
     val enabled: Boolean = true,
     val nextFireTime: Long = 0L,
     val lastRunId: String? = null,
-    val createdAt: Long = System.currentTimeMillis()
+    val createdAt: Long = System.currentTimeMillis(),
+    val agentId: String = "",
+    val sessionId: String = ""
 )

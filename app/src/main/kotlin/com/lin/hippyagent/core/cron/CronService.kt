@@ -141,19 +141,32 @@ class CronService(
     }
 
     private suspend fun persistTask(task: CronTask) {
-        val scheduled = ScheduledTask(
-            id = task.id,
-            name = task.name,
-            query = task.taskRef,
-            cron = task.cronExpression,
-            isoTimestamp = "",
-            originalNlText = task.name,
-            nextFireTime = task.nextFireTime,
-            enabled = task.enabled,
-            agentId = "",
-            sessionId = ""
-        )
         val existing = taskStore.getById(task.id)
+        // 已有记录只更新本服务负责的字段，agentId/sessionId 等缺失时沿用原值，绝不用空串覆盖
+        val scheduled = if (existing != null) {
+            existing.copy(
+                name = task.name,
+                query = task.taskRef,
+                cron = task.cronExpression,
+                nextFireTime = task.nextFireTime,
+                enabled = task.enabled,
+                agentId = task.agentId.ifBlank { existing.agentId },
+                sessionId = task.sessionId.ifBlank { existing.sessionId }
+            )
+        } else {
+            ScheduledTask(
+                id = task.id,
+                name = task.name,
+                query = task.taskRef,
+                cron = task.cronExpression,
+                isoTimestamp = "",
+                originalNlText = task.name,
+                nextFireTime = task.nextFireTime,
+                enabled = task.enabled,
+                agentId = task.agentId,
+                sessionId = task.sessionId
+            )
+        }
         if (existing == null) taskStore.insert(scheduled) else taskStore.update(scheduled)
     }
 

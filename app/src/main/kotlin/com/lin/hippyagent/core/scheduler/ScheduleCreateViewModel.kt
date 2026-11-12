@@ -140,7 +140,9 @@ class ScheduleCreateViewModel(
                         cronExpression = task.cron,
                         taskRef = task.query,
                         enabled = task.enabled,
-                        nextFireTime = nextMs
+                        nextFireTime = nextMs,
+                        agentId = agentId,
+                        sessionId = sessionId
                     )
                 )
             }.onSuccess {
