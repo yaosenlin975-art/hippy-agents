@@ -26,33 +26,12 @@ class PermissionManager(
     private val _tempScopes = java.util.concurrent.CopyOnWriteArrayList<FileScope>()
     private var _autoApproveAll = false
 
-    private val regexCache = java.util.concurrent.ConcurrentHashMap<String, Regex>()
-
-    private fun matchesPattern(command: String, pattern: String): Boolean {
-        val regex = regexCache.getOrPut(pattern) {
-            val escaped = buildString {
-                for (ch in pattern) {
-                    when (ch) {
-                        '*', '?' -> append(ch)
-                        else -> {
-                            if (ch in ".()[]{}+^$|\\") append('\\')
-                            append(ch)
-                        }
-                    }
-                }
-            }
-            Regex(escaped.replace("*", ".*").replace("?", "."))
-        }
-        return regex.matches(command)
-    }
-
     companion object {
         // ============ 默认黑名单（永远禁止）===========
         val DEFAULT_BLOCKED = listOf(
             "sudo *",
             "rm -rf /",
             "rm -rf ~",
-            "rm -rf /*",
             "mkfs *",
             "dd if=*",
             "chmod 777 /",
@@ -79,7 +58,7 @@ class PermissionManager(
             "node *", "npm run *", "npm test *",
             "python3 *", "pip list *",
             "echo *", "head *", "tail *", "wc *",
-            "find *", "grep *", "rg *",
+            "grep *", "rg *",
             "ps *", "df *", "du *",
             "uname *"
         )
@@ -94,6 +73,8 @@ class PermissionManager(
             "cp -r *",
             "mkdir *",
             "rmdir *",
+            // find 的 * 可承载 -exec/-delete，不能自动放行
+            "find *",
             // Android 特有
             "pm install *",
             "pip install *",
@@ -172,38 +153,8 @@ class PermissionManager(
      * 检查 Shell 命令权限
      * @return ShellPermissionResult
      */
-    suspend fun checkShellCommand(command: String): ShellPermissionResult {
-        val trimmed = command.trim()
-        
-        // 1. 检查黑名单
-        for (pattern in DEFAULT_BLOCKED) {
-            if (matchesPattern(trimmed, pattern)) {
-                return ShellPermissionResult.BLOCKED
-            }
-        }
-        
-        // 2. 检查 autoApproveAll
-        if (_autoApproveAll) {
-            return ShellPermissionResult.AUTO_APPROVED
-        }
-        
-        // 3. 检查自动批准
-        for (pattern in DEFAULT_AUTO_APPROVED) {
-            if (matchesPattern(trimmed, pattern)) {
-                return ShellPermissionResult.AUTO_APPROVED
-            }
-        }
-        
-        // 4. 检查需要确认
-        for (pattern in DEFAULT_NEEDS_APPROVAL) {
-            if (matchesPattern(trimmed, pattern)) {
-                return ShellPermissionResult.NEEDS_APPROVAL
-            }
-        }
-        
-        // 5. 未匹配，需要用户确认
-        return ShellPermissionResult.NEEDS_APPROVAL
-    }
+    suspend fun checkShellCommand(command: String): ShellPermissionResult =
+        ShellCommandPolicy.decide(command, _autoApproveAll)
     
     // ============ 授权管理 ============
     
@@ -350,5 +301,75 @@ class PermissionManager(
         }
     }
     
+}
+
+/**
+ * Shell 命令权限判定（纯逻辑，可单测）。
+ *
+ * 整串匹配会把 `cd /tmp; rm -rf /` 误判为自动批准，因此先按 shell 分隔符拆分逐段判定：
+ * - 任一段命中黑名单 → BLOCKED（黑名单用命令边界匹配，`sudo rm -rf /` 也能识别，但不会误伤 `rm -rf /tmp/x`）
+ * - 全部段都命中自动批准表才 AUTO_APPROVED
+ * - 其余一律 NEEDS_APPROVAL
+ */
+internal object ShellCommandPolicy {
+
+    /** `;` `&&` `||` `|` 换行 反引号 `$(` 以及非 fd 重定向（`> /etc/passwd`）都视为子命令边界 */
+    private val SUBCOMMAND_SEPARATORS =
+        Regex("""(?:&&|\|\||[;|\n`]|\$\(|(?<![0-9&])>>?)""")
+
+    private val regexCache = java.util.concurrent.ConcurrentHashMap<String, Regex>()
+
+    private fun wildcardBody(pattern: String): String = buildString {
+        for (ch in pattern) {
+            when (ch) {
+                '*', '?' -> append(ch)
+                else -> {
+                    if (ch in ".()[]{}+^$|\\") append('\\')
+                    append(ch)
+                }
+            }
+        }
+    }.replace("*", ".*").replace("?", ".")
+
+    private fun wholeRegex(pattern: String): Regex =
+        regexCache.getOrPut("whole:$pattern") { Regex(wildcardBody(pattern)) }
+
+    /** 黑名单：必须出现在命令/段首（或 shell 分隔符后），避免 `rm -rf /tmp` 被 `rm -rf /` 误判 */
+    private fun boundedRegex(pattern: String): Regex =
+        regexCache.getOrPut("bounded:$pattern") {
+            Regex("(?:^|[\\s;&|(])" + wildcardBody(pattern) + "(?=$|[\\s;&|)])")
+        }
+
+    fun splitSubcommands(command: String): List<String> =
+        command.split(SUBCOMMAND_SEPARATORS).map { it.trim() }.filter { it.isNotEmpty() }
+
+    fun decide(
+        command: String,
+        autoApproveAll: Boolean,
+        blocked: List<String> = PermissionManager.DEFAULT_BLOCKED,
+        autoApproved: List<String> = PermissionManager.DEFAULT_AUTO_APPROVED,
+        needsApproval: List<String> = PermissionManager.DEFAULT_NEEDS_APPROVAL
+    ): ShellPermissionResult {
+        val trimmed = command.trim()
+        if (trimmed.isEmpty()) return ShellPermissionResult.NEEDS_APPROVAL
+
+        val segments = splitSubcommands(trimmed)
+        val candidates = (segments + trimmed).distinct()
+
+        if (blocked.any { pattern -> candidates.any { boundedRegex(pattern).containsMatchIn(it) } }) {
+            return ShellPermissionResult.BLOCKED
+        }
+        if (autoApproveAll) return ShellPermissionResult.AUTO_APPROVED
+        if (segments.isNotEmpty() && segments.all { segment ->
+                autoApproved.any { pattern -> wholeRegex(pattern).matches(segment) }
+            }
+        ) {
+            return ShellPermissionResult.AUTO_APPROVED
+        }
+        if (needsApproval.any { pattern -> candidates.any { wholeRegex(pattern).matches(it) } }) {
+            return ShellPermissionResult.NEEDS_APPROVAL
+        }
+        return ShellPermissionResult.NEEDS_APPROVAL
+    }
 }
 
