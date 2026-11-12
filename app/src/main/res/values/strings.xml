@@ -1004,6 +1004,8 @@
     <string name="api_key_management">API 密钥管理</string>
     <string name="api_key_no_keys">暂无 API 密钥，点击 + 添加</string>
     <string name="api_key_configured">已配置</string>
+    <string name="api_key_delete_confirm_title">删除 %1$s 的 API Key？</string>
+    <string name="api_key_delete_confirm_message">删除后该提供商将不可用，且无法恢复。</string>
     <string name="api_key_not_configured">未配置</string>
     <string name="api_key_hide">隐藏</string>
     <string name="api_key_show">显示</string>

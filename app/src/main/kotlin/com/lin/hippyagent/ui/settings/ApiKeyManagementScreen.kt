@@ -32,9 +32,11 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -47,6 +49,9 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.semantics.semantics
 import com.lin.hippyagent.R
 import com.lin.hippyagent.core.storage.SecureStorage
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -55,8 +60,16 @@ fun ApiKeyManagementScreen(
     onBackClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    var apiKeys by remember { mutableStateOf(secureStorage.listApiKeys()) }
+    val scope = rememberCoroutineScope()
+    var apiKeys by remember { mutableStateOf<List<String>>(emptyList()) }
+    var isLoading by remember { mutableStateOf(true) }
     var showAddDialog by remember { mutableStateOf(false) }
+    var pendingDelete by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(Unit) {
+        apiKeys = withContext(Dispatchers.IO) { secureStorage.listApiKeys() }
+        isLoading = false
+    }
 
     Scaffold(
         topBar = {
@@ -85,15 +98,19 @@ fun ApiKeyManagementScreen(
             items(apiKeys, key = { it }) { providerId ->
                 ApiKeyCard(
                     providerId = providerId,
-                    hasKey = secureStorage.hasApiKey(providerId),
-                    onDelete = {
-                        secureStorage.removeApiKey(providerId)
-                        apiKeys = secureStorage.listApiKeys()
-                    }
+                    onDelete = { pendingDelete = providerId }
                 )
             }
 
-            if (apiKeys.isEmpty()) {
+            if (isLoading) {
+                item {
+                    Text(
+                        text = stringResource(R.string.loading),
+                        modifier = Modifier.padding(16.dp),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            } else if (apiKeys.isEmpty()) {
                 item {
                     Card(
                         modifier = Modifier.fillMaxWidth(),
@@ -116,10 +133,32 @@ fun ApiKeyManagementScreen(
         AddApiKeyDialog(
             onDismiss = { showAddDialog = false },
             onConfirm = { providerId, apiKey ->
-                val cleanKey = apiKey.filter { it.code <= 0x7F }.trim()
-                secureStorage.saveApiKey(providerId, cleanKey)
-                apiKeys = secureStorage.listApiKeys()
                 showAddDialog = false
+                val cleanKey = apiKey.filter { it.code <= 0x7F }.trim()
+                scope.launch {
+                    withContext(Dispatchers.IO) { secureStorage.saveApiKey(providerId, cleanKey) }
+                    apiKeys = withContext(Dispatchers.IO) { secureStorage.listApiKeys() }
+                }
+            }
+        )
+    }
+
+    pendingDelete?.let { providerId ->
+        AlertDialog(
+            onDismissRequest = { pendingDelete = null },
+            title = { Text(stringResource(R.string.api_key_delete_confirm_title, providerId)) },
+            text = { Text(stringResource(R.string.api_key_delete_confirm_message)) },
+            confirmButton = {
+                TextButton(onClick = {
+                    pendingDelete = null
+                    scope.launch {
+                        withContext(Dispatchers.IO) { secureStorage.removeApiKey(providerId) }
+                        apiKeys = withContext(Dispatchers.IO) { secureStorage.listApiKeys() }
+                    }
+                }) { Text(stringResource(R.string.delete), color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDelete = null }) { Text(stringResource(R.string.cancel)) }
             }
         )
     }
@@ -128,12 +167,9 @@ fun ApiKeyManagementScreen(
 @Composable
 private fun ApiKeyCard(
     providerId: String,
-    hasKey: Boolean,
     onDelete: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    var showKey by remember { mutableStateOf(false) }
-
     Card(
         modifier = modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(
@@ -159,16 +195,9 @@ private fun ApiKeyCard(
                     style = MaterialTheme.typography.bodyLarge
                 )
                 Text(
-                    text = if (hasKey) stringResource(R.string.api_key_configured) else stringResource(R.string.api_key_not_configured),
+                    text = stringResource(R.string.api_key_configured),
                     style = MaterialTheme.typography.labelMedium,
-                    color = if (hasKey) MaterialTheme.colorScheme.primary
-                    else MaterialTheme.colorScheme.error
-                )
-            }
-            IconButton(onClick = { showKey = !showKey }) {
-                Icon(
-                    imageVector = if (showKey) Icons.Default.VisibilityOff else Icons.Default.Visibility,
-                    contentDescription = if (showKey) stringResource(R.string.api_key_hide) else stringResource(R.string.api_key_show)
+                    color = MaterialTheme.colorScheme.primary
                 )
             }
             IconButton(onClick = onDelete,
