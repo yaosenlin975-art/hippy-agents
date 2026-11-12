@@ -21,7 +21,8 @@ fun PermissionRequestDialog(
     onApproveOnce: () -> Unit,
     onApproveAlways: () -> Unit,
     onDenyOnce: () -> Unit,
-    onDenyAlways: () -> Unit
+    onDenyAlways: () -> Unit,
+    alwaysAllowPrefix: String? = null
 ) {
     val isCustomPerm = command.startsWith("CUSTOM_TOOL_PERM:")
 
@@ -48,6 +49,7 @@ fun PermissionRequestDialog(
             command = command,
             riskLevel = RiskTranslator.estimateRisk(command),
             showAlwaysOptions = true,
+            alwaysAllowScope = alwaysAllowPrefix,
             translation = if (isCustomPerm) "" else null
         ),
         onApproveOnce = onApproveOnce,

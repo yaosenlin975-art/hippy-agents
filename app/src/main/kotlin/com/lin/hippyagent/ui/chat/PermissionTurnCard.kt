@@ -99,6 +99,7 @@ import com.lin.hippyagent.core.agent.AgentStatus
 import com.lin.hippyagent.core.chat.ChatTurn
 import com.lin.hippyagent.core.chat.PermissionType
 import com.lin.hippyagent.core.security.RiskLevel
+import com.lin.hippyagent.core.security.ShellPermissionPlanner
 import com.lin.hippyagent.core.skill.SkillManager
 import java.io.File
 import com.lin.hippyagent.ui.chat.PlanProgressChip
@@ -129,6 +130,10 @@ internal fun PermissionTurnCard(
         PermissionType.ACCESSIBILITY -> MaterialTheme.colorScheme.onErrorContainer
         PermissionType.ANDROID_RUNTIME -> MaterialTheme.colorScheme.onSecondaryContainer
     }
+    // 「始终允许」写入的命令前缀规则（opaque 命令为空，不写规则）。
+    val alwaysAllowScope = turn.pendingCommand
+        ?.takeIf { turn.permissionType == PermissionType.SHELL_COMMAND }
+        ?.let { ShellPermissionPlanner.deriveRules(it).firstOrNull()?.resourcePattern }
 
     Card(
         modifier = modifier
@@ -193,6 +198,14 @@ internal fun PermissionTurnCard(
                             )
                         }
                     }
+                }
+                if (!alwaysAllowScope.isNullOrBlank()) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = stringResource(R.string.chat_approve_always_scope, alwaysAllowScope),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = onContainerColor.copy(alpha = 0.75f)
+                    )
                 }
                 Spacer(Modifier.height(8.dp))
                 Row(

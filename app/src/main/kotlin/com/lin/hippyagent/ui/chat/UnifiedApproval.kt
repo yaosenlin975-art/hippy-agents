@@ -60,6 +60,8 @@ data class ApprovalUiData(
     val riskLevel: RiskLevel = RiskLevel.MEDIUM,
     val sessionHint: String? = null,
     val showAlwaysOptions: Boolean = true,
+    /** 「始终允许」将写入的命令前缀规则（如 `git status *`）；null 表示不写规则（opaque/自定义工具）。 */
+    val alwaysAllowScope: String? = null,
     val translation: String? = null
 ) {
     val naturalTranslation: String
@@ -236,6 +238,15 @@ private fun MediumRiskApprovalSheet(
                 }
             }
 
+            if (request.showAlwaysOptions && !request.alwaysAllowScope.isNullOrBlank()) {
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    text = stringResource(R.string.chat_approve_always_scope, request.alwaysAllowScope),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
             Spacer(Modifier.height(18.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -402,6 +413,15 @@ private fun HighRiskApprovalDialog(
                         color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),
                         maxLines = 3,
                         overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                if (request.showAlwaysOptions && !request.alwaysAllowScope.isNullOrBlank()) {
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        text = stringResource(R.string.chat_approve_always_scope, request.alwaysAllowScope),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
 

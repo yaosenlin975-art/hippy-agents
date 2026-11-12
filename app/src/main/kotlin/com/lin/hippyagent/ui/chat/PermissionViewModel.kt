@@ -9,6 +9,7 @@ import com.lin.hippyagent.core.agent.AgentFactory
 import com.lin.hippyagent.core.chat.ChatTurn
 import com.lin.hippyagent.core.chat.PermissionType
 import com.lin.hippyagent.core.security.PermissionManager
+import com.lin.hippyagent.core.security.ShellPermissionPlanner
 import com.lin.hippyagent.R
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -21,6 +22,8 @@ import timber.log.Timber
 @Immutable
 data class PermissionUiState(
     val pendingPermissionCommand: String? = null,
+    /** 「始终允许」将要写入的命令前缀规则（如 `git status *`）；opaque 命令为 null。 */
+    val pendingAlwaysAllowPrefix: String? = null,
     val missingPermissions: List<String> = emptyList()
 )
 
@@ -64,7 +67,12 @@ class PermissionViewModel(
             pendingCommand = command,
             isResolved = false
         )
-        _uiState.update { it.copy(pendingPermissionCommand = command) }
+        _uiState.update {
+            it.copy(
+                pendingPermissionCommand = command,
+                pendingAlwaysAllowPrefix = alwaysAllowPrefixFor(command)
+            )
+        }
         onAddPermissionTurn?.invoke(permTurn)
     }
 
@@ -103,10 +111,16 @@ class PermissionViewModel(
                 try {
                     permissionManager.addTempScope("/tmp", read = true, write = true)
                     permissionManager.addPersistentScope("/workspace", read = true, write = true)
+                    // 「始终允许」必须落成命令前缀规则，否则下次仍会询问。
+                    // opaque 命令由 PermissionManager 判空、不写规则（下次仍人工确认）。
+                    permissionManager.approveShellCommandAlways(command)
                 } catch (e: Exception) {
-                    Timber.w(e, "Failed to add persistent scope")
+                    Timber.w(e, "Failed to persist always-allow rule")
                 }
+                // 规则持久化完成后再放行，避免 clearPendingPermission 触发重试时规则尚未落盘。
+                resolvePermissionTurn(sessionId, agentId)
             }
+            return
         }
         resolvePermissionTurn(sessionId, agentId)
     }
@@ -143,15 +157,26 @@ class PermissionViewModel(
 
     fun updatePermissionState(pendingCommand: String?, missingPerms: List<String>) {
         if (pendingCommand != null) {
-            _uiState.update { it.copy(pendingPermissionCommand = pendingCommand) }
+            _uiState.update {
+                it.copy(
+                    pendingPermissionCommand = pendingCommand,
+                    pendingAlwaysAllowPrefix = alwaysAllowPrefixFor(pendingCommand)
+                )
+            }
         }
         if (missingPerms.isNotEmpty()) {
             _uiState.update { it.copy(missingPermissions = missingPerms) }
         }
     }
 
+    /** 「始终允许」按钮旁展示的前缀规则；opaque 命令或自定义工具权限返回 null（不写规则）。 */
+    private fun alwaysAllowPrefixFor(command: String): String? {
+        if (command.startsWith("CUSTOM_TOOL_PERM:")) return null
+        return ShellPermissionPlanner.deriveRules(command).firstOrNull()?.resourcePattern
+    }
+
     private fun resolvePermissionTurn(sessionId: String, agentId: String) {
-        _uiState.update { it.copy(pendingPermissionCommand = null) }
+        _uiState.update { it.copy(pendingPermissionCommand = null, pendingAlwaysAllowPrefix = null) }
         onResolvePermissionTurns?.invoke()
         val scope = deliveryScopeProvider?.invoke() ?: return
         scope.launch {

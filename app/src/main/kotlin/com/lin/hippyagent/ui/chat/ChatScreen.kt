@@ -809,6 +809,7 @@ fun ChatScreen(
     if (pendingCommand != null) {
         PermissionRequestDialog(
             command = pendingCommand,
+            alwaysAllowPrefix = permUiState.pendingAlwaysAllowPrefix,
             onApproveOnce = { permissionViewModel.approvePermissionOnce(uiState.sessionId, uiState.agentId) },
             onApproveAlways = { permissionViewModel.approvePermissionAlways(uiState.sessionId, uiState.agentId) },
             onDenyOnce = { permissionViewModel.denyPermissionOnce(uiState.sessionId, uiState.agentId) },

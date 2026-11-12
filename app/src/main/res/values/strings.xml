@@ -186,6 +186,7 @@
     <string name="chat_deny">拒绝</string>
     <string name="chat_deny_always">不再允许</string>
     <string name="chat_approve_always">始终允许</string>
+    <string name="chat_approve_always_scope">始终允许将授权此前缀：%1$s</string>
     <string name="chat_approve_once">允许一次</string>
     <string name="chat_execute_plan">执行计划</string>
     <string name="chat_no_active_plan">暂无活动计划</string>
