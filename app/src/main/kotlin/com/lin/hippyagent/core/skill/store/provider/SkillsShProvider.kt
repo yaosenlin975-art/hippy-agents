@@ -56,21 +56,36 @@ class SkillsShProvider(
     override suspend fun install(identifier: String): Result<String> =
         withContext(Dispatchers.IO) {
             runCatching {
-                val ownerRepo = identifier.substringBefore("@")
-                val skillName = identifier.substringAfter("@")
-                val cmd = "npx skills add ${shellEscape(ownerRepo)}@${shellEscape(skillName)} -g -y"
+                val cmd = buildInstallCommand(identifier)
                 Timber.tag("SkillsSh").i("install start: identifier='%s'", identifier)
-                val (code, output) = linuxManager.exec(cmd, timeout = 180_000)
+                Timber.tag("SkillsSh").d("cmd: %s", cmd)
+                val (code, output) = linuxManager.exec(cmd, timeout = INSTALL_TIMEOUT_MS)
                 Timber.tag("SkillsSh").i("install done: exitCode=%d outputLen=%d", code, output.length)
                 if (code != 0) {
-                    Timber.tag("SkillsSh").w("install failed: code=%d output=%s", code, output.take(500))
-                    throw RuntimeException("安装失败: ${output.take(200)}")
+                    // 完整输出进日志，UI/异常里保留首尾关键行，不再粗暴截断到 200 字符
+                    Timber.tag("SkillsSh").w("install failed: code=%d output=%s", code, output)
+                    throw RuntimeException(
+                        InstallDiagnostics.failureMessage("Skills.sh", code, output, INSTALL_TIMEOUT_MS)
+                    )
                 }
                 output
             }.onFailure { e ->
                 Timber.tag("SkillsSh").e(e, "install exception")
             }
         }
+
+    /**
+     * skills CLI 的 add 命令：`-s` 是帮助里文档化的子技能选择参数；
+     * 不带 `@skill` 的 identifier 直接安装整个仓库。
+     */
+    internal fun buildInstallCommand(identifier: String): String {
+        val ownerRepo = identifier.substringBefore("@")
+        val skillName = identifier.substringAfter("@", "")
+        val builder = StringBuilder("npx -y skills add ").append(shellEscape(ownerRepo))
+        if (skillName.isNotBlank()) builder.append(" -s ").append(shellEscape(skillName))
+        builder.append(" -g -y")
+        return builder.toString()
+    }
 
     internal fun parseText(text: String): List<StoreSkillItem> {
         val results = mutableListOf<StoreSkillItem>()
@@ -155,6 +170,7 @@ class SkillsShProvider(
     }
 
     companion object {
+        private const val INSTALL_TIMEOUT_MS = 180_000L
         private val SKILLS_SH_REGEX = Regex("""^(\S+/\S+@\S+)\s+(\d+)\s+installs?""")
     }
 }

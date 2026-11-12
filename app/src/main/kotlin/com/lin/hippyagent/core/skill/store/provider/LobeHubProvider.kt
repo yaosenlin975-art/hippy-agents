@@ -57,19 +57,29 @@ class LobeHubProvider(
     override suspend fun install(identifier: String): Result<String> =
         withContext(Dispatchers.IO) {
             runCatching {
-                val cmd = "npx -y @lobehub/market-cli skills install ${shellEscape(identifier)}"
+                // -g 让 CLI 固定落到 ~/.agents/skills（容器内即 /root/.agents/skills），
+                // 与 InstallQueue 的复制来源保持同一路径，避免装完找不到目录
+                val cmd = "npx -y @lobehub/market-cli skills install ${shellEscape(identifier)} -g"
                 Timber.tag("LobeHub").i("install start: identifier='%s'", identifier)
-                val (code, output) = linuxManager.exec(cmd, timeout = 180_000)
+                Timber.tag("LobeHub").d("cmd: %s", cmd)
+                val (code, output) = linuxManager.exec(cmd, timeout = INSTALL_TIMEOUT_MS)
                 Timber.tag("LobeHub").i("install done: exitCode=%d outputLen=%d", code, output.length)
                 if (code != 0) {
-                    Timber.tag("LobeHub").w("install failed: code=%d output=%s", code, output.take(500))
-                    throw RuntimeException("安装失败: ${output.take(200)}")
+                    // 完整输出进日志，UI/异常里保留首尾关键行，不再粗暴截断到 200 字符
+                    Timber.tag("LobeHub").w("install failed: code=%d output=%s", code, output)
+                    throw RuntimeException(
+                        InstallDiagnostics.failureMessage("LobeHub", code, output, INSTALL_TIMEOUT_MS)
+                    )
                 }
                 output
             }.onFailure { e ->
                 Timber.tag("LobeHub").e(e, "install exception")
             }
         }
+
+    companion object {
+        private const val INSTALL_TIMEOUT_MS = 180_000L
+    }
 
     internal fun parseJson(json: String): List<StoreSkillItem> {
         return try {

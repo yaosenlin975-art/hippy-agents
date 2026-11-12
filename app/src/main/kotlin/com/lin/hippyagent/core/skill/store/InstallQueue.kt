@@ -19,6 +19,18 @@ import java.util.UUID
 
 private val skillIdCleanupRegex = Regex("[^a-z0-9_-]")
 
+/**
+ * 各市场 CLI 在 PRoot 内的技能落盘目录（按搜索优先级）。
+ * LobeHub / Skills.sh 的 `-g` 全局安装目录统一为 ~/.agents/skills（容器内 /root/.agents/skills）。
+ */
+internal fun skillSearchRoots(rootfs: File): List<File> = listOf(
+    File(rootfs, "root/.clawhub/skills"),
+    File(rootfs, "root/.agents/skills"),
+    File(rootfs, "root/.lobehub/skills"),
+    File(rootfs, "root/.skills"),
+    File(rootfs, "root/skills")
+)
+
 class InstallQueue(
     private val scope: CoroutineScope,
     private val storeService: SkillStoreService,
@@ -121,16 +133,21 @@ class InstallQueue(
             val result = storeService.install(providerKey, item.skill.identifier)
             result.onSuccess {
                 val copied = copyFromRootfsToPool(item.skill)
-                if (copied) {
-                    skillManager.indexManager.rebuildIndex()
-                    Timber.i("Skill copied from rootfs to pool and index rebuilt: %s", item.skill.name)
-                } else {
-                    Timber.w("Skill not found in rootfs after install: %s", item.skill.name)
+                if (!copied) {
+                    // 安装命令成功但没找到技能目录：如实报失败，不再把「装了个空」标成 COMPLETED
+                    val searched = skillSearchRoots(context.rootfsDir).joinToString("、") { it.absolutePath }
+                    val msg = "安装命令已成功，但未在容器内找到技能目录，未能复制到技能池。已搜索：$searched"
+                    updateItem(item.id, status = QueueItem.Status.FAILED, error = msg)
+                    Timber.w(msg)
+                    listener?.onInstallFailed(item.skill, msg)
+                    return@onSuccess
                 }
+                skillManager.indexManager.rebuildIndex()
+                Timber.i("Skill copied from rootfs to pool and index rebuilt: %s", item.skill.name)
                 updateItem(item.id, status = QueueItem.Status.COMPLETED)
                 Timber.i("Skill installed: %s", item.skill.name)
                 listener?.onInstallCompleted(item.skill)
-                if (copied && item.target == InstallTarget.Workspace) {
+                if (item.target == InstallTarget.Workspace) {
                     syncToWorkspace(item.skill)
                 }
             }.onFailure { e ->
@@ -148,20 +165,15 @@ class InstallQueue(
      * Scan rootfs for the installed skill directory and copy it to app skill pool.
      * CLI tools install to various paths inside PRoot:
      *   - ClawHub: /root/.clawhub/skills/
-     *   - LobeHub: /root/.lobehub/skills/
-     *   - Skills.sh: /root/skills/ or /root/.skills/
+     *   - LobeHub: /root/.agents/skills/（-g 全局目录；旧版为 /root/.lobehub/skills/）
+     *   - Skills.sh: /root/.agents/skills/（-g 全局目录）或 /root/skills/、/root/.skills/
      */
     private fun copyFromRootfsToPool(skill: StoreSkillItem): Boolean {
         val rootfs = context.rootfsDir
         val normalizedId = SkillIdNormalizer.normalize(skill.identifier)
         val skillPoolDir = File(context.filesDir, "skills")
 
-        val searchRoots = listOf(
-            File(rootfs, "root/.clawhub/skills"),
-            File(rootfs, "root/.lobehub/skills"),
-            File(rootfs, "root/.skills"),
-            File(rootfs, "root/skills")
-        )
+        val searchRoots = skillSearchRoots(rootfs)
 
         for (searchRoot in searchRoots) {
             if (!searchRoot.exists() || !searchRoot.isDirectory) continue

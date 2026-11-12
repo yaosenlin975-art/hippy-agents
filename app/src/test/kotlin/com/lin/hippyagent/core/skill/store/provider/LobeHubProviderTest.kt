@@ -1,17 +1,23 @@
 package com.lin.hippyagent.core.skill.store.provider
 
 import com.lin.hippyagent.core.linux.LinuxManager
+import io.mockk.coEvery
+import io.mockk.coVerify
 import io.mockk.mockk
+import io.mockk.slot
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Before
 import org.junit.Test
 
 class LobeHubProviderTest {
+    private lateinit var linuxManager: LinuxManager
     private lateinit var provider: LobeHubProvider
 
     @Before
     fun setup() {
-        provider = LobeHubProvider(mockk<LinuxManager>(relaxed = true))
+        linuxManager = mockk(relaxed = true)
+        provider = LobeHubProvider(linuxManager)
     }
 
     @Test
@@ -146,5 +152,44 @@ class LobeHubProviderTest {
         val result = provider.parseJson(json)
         assertEquals(1, result.size)
         assertEquals(42L, result[0].starsCount)
+    }
+
+    @Test
+    fun `install passes -g so skill lands in global agents dir`() = runBlocking {
+        val cmd = slot<String>()
+        coEvery { linuxManager.exec(any(), any()) } returns Pair(0, "installed")
+
+        provider.install("test/skill")
+
+        coVerify { linuxManager.exec(capture(cmd), any()) }
+        assertTrue("必须带 -g 固定全局目录，实际：${cmd.captured}", cmd.captured.contains("-g"))
+        assertTrue(cmd.captured.contains("skills install"))
+        assertTrue(cmd.captured.contains("test/skill"))
+    }
+
+    @Test
+    fun `install without credentials explains how to register`() = runBlocking {
+        coEvery { linuxManager.exec(any(), any()) } returns
+            Pair(1, "No credentials found. Run `lhm register` first or set MARKET_CLIENT_ID and MARKET_CLIENT_SECRET.")
+
+        val msg = provider.install("test/skill").exceptionOrNull()?.message.orEmpty()
+        assertTrue("应指导用户 register，实际：$msg", msg.contains("lhm register"))
+    }
+
+    @Test
+    fun `install with old node engine explains node 22 requirement`() = runBlocking {
+        coEvery { linuxManager.exec(any(), any()) } returns
+            Pair(1, "Unsupported engine: required node >=22.0.0")
+
+        val msg = provider.install("test/skill").exceptionOrNull()?.message.orEmpty()
+        assertTrue("应指出 Node 版本过低，实际：$msg", msg.contains("Node.js 版本过低"))
+    }
+
+    @Test
+    fun `install timeout reports timeout seconds`() = runBlocking {
+        coEvery { linuxManager.exec(any(), any()) } returns Pair(-2, "")
+
+        val msg = provider.install("test/skill").exceptionOrNull()?.message.orEmpty()
+        assertTrue("应说明超时秒数，实际：$msg", msg.contains("超时 180s"))
     }
 }
