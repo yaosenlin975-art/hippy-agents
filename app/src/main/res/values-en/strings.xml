@@ -2128,4 +2128,28 @@
     <string name="common_stopped">Stopped</string>
     <string name="common_up">Move Up</string>
     <string name="risk_critical">Critical</string>
+    <!-- core 层文案出口（CoreStrings） -->
+    <string name="core_task_started">Started</string>
+    <string name="core_step_failed">Step failed: %1$s</string>
+    <string name="core_awaiting_approval">Awaiting approval: %1$s</string>
+    <string name="core_approval_prompt">Step requires approval: %1$s</string>
+    <string name="core_approval_passed">Approval granted, continuing</string>
+    <string name="core_approval_rejected">Approval rejected by user</string>
+    <string name="core_approval_modified">Modified by user, re-running</string>
+    <string name="core_task_cancelled">Cancelled</string>
+    <string name="core_task_completed">Task completed</string>
+    <string name="core_all_steps_completed">All steps completed</string>
+    <string name="core_notif_task_completed_title">Task completed: %1$s</string>
+    <string name="core_notif_task_failed_title">Task failed: %1$s</string>
+    <string name="core_notif_status_change_title">Task status changed: %1$s</string>
+    <string name="core_approval_status_approved">Approved</string>
+    <string name="core_approval_status_rejected">Rejected</string>
+    <string name="core_approval_status_modified">Modified</string>
+    <string name="core_approval_status_timeout">Timed out</string>
+    <string name="core_approval_status_pending">Pending</string>
+    <string name="core_approval_notif_title">Approval %1$s</string>
+    <string name="core_approval_notif_body">Task %1$s approval %2$s</string>
+    <string name="core_approval_timeout_reason">Approval timed out</string>
+    <string name="core_storage_external">External storage (authorized)</string>
+    <string name="core_storage_internal">Internal storage (data lost on uninstall)</string>
 </resources>

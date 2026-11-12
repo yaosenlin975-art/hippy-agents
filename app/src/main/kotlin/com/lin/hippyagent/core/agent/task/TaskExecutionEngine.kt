@@ -1,5 +1,6 @@
 package com.lin.hippyagent.core.agent.task
 
+import com.lin.hippyagent.core.i18n.CoreStrings
 import com.lin.hippyagent.core.notification.NotificationCenter
 import com.lin.hippyagent.core.notification.NotificationPriority
 import com.lin.hippyagent.core.task.HippyJobQueue
@@ -26,7 +27,8 @@ class TaskExecutionEngine(
     private val taskPlanner: TaskPlanner? = null,
     private val notificationCenter: NotificationCenter? = null,
     private val auditLogger: AuditLogger? = null,
-    private val approvalService: TaskApprovalService? = null
+    private val approvalService: TaskApprovalService? = null,
+    private val strings: CoreStrings
 ) {
 
     init {
@@ -43,7 +45,7 @@ class TaskExecutionEngine(
         val task = requireTask(taskId)
         val started = transition(task, TaskStatus.RUNNING)
         dao.update(started)
-        emitStatusChange(started, "已启动")
+        emitStatusChange(started, strings.taskStarted())
         runNextStep(taskId)
     }
 
@@ -117,7 +119,7 @@ class TaskExecutionEngine(
             },
         )
         dao.update(withStepFailed)
-        failTask(taskId, "步骤失败: $errorMessage")
+        failTask(taskId, strings.stepFailed(errorMessage))
     }
 
     suspend fun runNextStep(taskId: String) {
@@ -144,7 +146,7 @@ class TaskExecutionEngine(
         if (nextStep.requiresApproval) {
             val awaiting = transition(withStep, TaskStatus.AWAITING_APPROVAL)
             dao.update(awaiting)
-            emitStatusChange(awaiting, "等待审批: ${nextStep.description}")
+            emitStatusChange(awaiting, strings.awaitingApproval(nextStep.description))
             requestApproval(awaiting, nextStep)
         } else {
             dao.update(withStep)
@@ -194,18 +196,18 @@ class TaskExecutionEngine(
             ApprovalDecision.APPROVE -> {
                 val resumed = transition(withNode, TaskStatus.RUNNING)
                 dao.update(resumed)
-                emitStatusChange(resumed, "审批通过,继续执行")
+                emitStatusChange(resumed, strings.approvalPassed())
                 runNextStep(taskId)
             }
             ApprovalDecision.REJECT -> {
                 val failed = transition(withNode, TaskStatus.FAILED)
                 dao.update(failed)
-                emitTaskFailed(failed, "用户拒绝审批")
+                emitTaskFailed(failed, strings.approvalRejected())
             }
             ApprovalDecision.MODIFY -> {
                 val resumed = transition(withNode, TaskStatus.RUNNING)
                 dao.update(resumed)
-                emitStatusChange(resumed, "用户修改,重新执行")
+                emitStatusChange(resumed, strings.approvalModified())
                 runNextStep(taskId)
             }
         }
@@ -220,7 +222,7 @@ class TaskExecutionEngine(
         )
         val final = transition(withResult, TaskStatus.COMPLETED)
         dao.update(final)
-        emitTaskCompleted(final, "任务完成")
+        emitTaskCompleted(final, strings.taskCompleted())
     }
 
     suspend fun failTask(taskId: String, errorMessage: String) {
@@ -241,7 +243,7 @@ class TaskExecutionEngine(
         val withCancel = task.copy(completedAt = now)
         val final = transition(withCancel, TaskStatus.CANCELLED)
         dao.update(final)
-        emitStatusChange(final, "已取消")
+        emitStatusChange(final, strings.taskCancelled())
     }
 
     private suspend fun requestApproval(task: TaskEntity, step: TaskStep) {
@@ -250,7 +252,7 @@ class TaskExecutionEngine(
         val existing = task.approvalNodes.firstOrNull { it.stepId == step.id }
         val node = existing ?: ApprovalNode(
             stepId = step.id,
-            prompt = "步骤需要审批: ${step.description}",
+            prompt = strings.approvalPrompt(step.description),
             options = listOf("approve", "reject", "modify"),
             timeoutSec = 300
         )
@@ -278,7 +280,7 @@ class TaskExecutionEngine(
                 completedAt = System.currentTimeMillis()
             )
             dao.update(final)
-            emitTaskCompleted(final, "所有步骤已完成")
+            emitTaskCompleted(final, strings.allStepsCompleted())
         }
     }
 
@@ -345,7 +347,7 @@ class TaskExecutionEngine(
     private suspend fun emitTaskCompleted(task: TaskEntity, reason: String) {
         notificationCenter?.notifyTaskCompleted(
             taskId = task.id,
-            title = "任务完成: ${task.title}",
+            title = strings.taskCompletedTitle(task.title),
             body = reason,
             priority = NotificationPriority.NORMAL
         )
@@ -354,7 +356,7 @@ class TaskExecutionEngine(
     private suspend fun emitTaskFailed(task: TaskEntity, reason: String) {
         notificationCenter?.notifyTaskFailed(
             taskId = task.id,
-            title = "任务失败: ${task.title}",
+            title = strings.taskFailedTitle(task.title),
             body = reason,
             priority = NotificationPriority.HIGH
         )
@@ -364,7 +366,7 @@ class TaskExecutionEngine(
         notificationCenter?.notifyStatusChange(
             source = task.id,
             sourceType = "task",
-            title = "任务状态变更: ${task.title}",
+            title = strings.taskStatusChangeTitle(task.title),
             body = message
         )
     }

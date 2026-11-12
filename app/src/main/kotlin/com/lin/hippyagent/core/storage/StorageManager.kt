@@ -395,14 +395,14 @@ class StorageManager(
     }
 
     /**
-     * 获取当前存储路径的显示文本
+     * 获取当前存储路径的显示文本；文案由调用方注入，core 不硬编码用户可见文本。
      */
-    fun getStoragePathDisplay(): String {
+    fun getStoragePathDisplay(strings: com.lin.hippyagent.core.i18n.CoreStrings): String {
         val uri = getSafUri()
         return if (uri != null) {
-            "外部存储（已授权）"
+            strings.storageExternal()
         } else {
-            "内部存储（卸载将丢失数据）"
+            strings.storageInternal()
         }
     }
 

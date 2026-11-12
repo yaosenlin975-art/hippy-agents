@@ -38,7 +38,8 @@ class SettingsViewModel(
     val secureStorage: SecureStorage,
     private val application: Application,
     private val storageManager: com.lin.hippyagent.core.storage.StorageManager,
-    private val agentFactory: com.lin.hippyagent.core.agent.AgentFactory
+    private val agentFactory: com.lin.hippyagent.core.agent.AgentFactory,
+    private val coreStrings: com.lin.hippyagent.core.i18n.CoreStrings
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(SettingsUiState())
@@ -77,7 +78,7 @@ class SettingsViewModel(
                         apiKeyCount = apiKeys.size,
                         language = langName,
                         notificationsEnabled = notificationsEnabled,
-                        storagePath = storageManager.getStoragePathDisplay(),
+                        storagePath = storageManager.getStoragePathDisplay(coreStrings),
                         appVersion = appVersion,
                         isLoading = false
                     )

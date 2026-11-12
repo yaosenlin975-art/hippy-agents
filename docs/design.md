@@ -634,7 +634,7 @@
      ```
      node -e "const fs=require('fs');const r=p=>new Set([...fs.readFileSync(p,'utf8').matchAll(/name=\"([^\"]+)\"/g)].map(m=>m[1]));const b=r('app/src/main/res/values/strings.xml');console.log('base',b.size);for(const d of ['values-en','values-ja','values-ko']){const s=r('app/src/main/res/'+d+'/strings.xml');console.log(d,s.size,'missing',[...b].filter(k=>!s.has(k)).length)}"
      ```
-     core 层展示文本（StorageManager 路径显示、TaskStatus 状态名）仍为中文硬编码，已记录另开 issue 跟踪。
+     core 层用户可见文案（StorageManager 路径显示、TaskExecutionEngine 状态消息、TaskApprovalService 审批通知）已改为经 `CoreStrings` 接口注入、由 `AndroidCoreStrings` 提供译文，三处不再硬编码中文，本次改动也未给 core 新增 Context 依赖（2026-11-12）；core 其余文案（工具描述等）仍为中文硬编码，另开 issue 跟踪。
 - **输入规则**：语言选择
 - **输出结果**：语言切换，界面静态文字多语言适配
 

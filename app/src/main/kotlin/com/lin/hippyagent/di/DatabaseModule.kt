@@ -88,7 +88,8 @@ val databaseModule = module {
             ),
             taskPlanner = getOrNull<com.lin.hippyagent.core.agent.task.TaskPlanner>(),
             auditLogger = getOrNull<com.lin.hippyagent.core.agent.task.AuditLogger>(),
-            approvalService = getOrNull<com.lin.hippyagent.core.agent.task.TaskApprovalService>()
+            approvalService = getOrNull<com.lin.hippyagent.core.agent.task.TaskApprovalService>(),
+            strings = get()
         )
     }
 

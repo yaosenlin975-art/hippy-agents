@@ -243,7 +243,8 @@ val agentModule = module {
             dao = get<com.lin.hippyagent.core.agent.session.AppDatabase>().taskDao(),
             auditLogger = get<com.lin.hippyagent.core.agent.task.AuditLogger>(),
             notificationCenter = getOrNull<com.lin.hippyagent.core.notification.NotificationCenter>(),
-            applicationScope = get(kotlinx.coroutines.CoroutineScope::class, org.koin.core.qualifier.named("applicationScope"))
+            applicationScope = get(kotlinx.coroutines.CoroutineScope::class, org.koin.core.qualifier.named("applicationScope")),
+            strings = get()
         )
     }
 

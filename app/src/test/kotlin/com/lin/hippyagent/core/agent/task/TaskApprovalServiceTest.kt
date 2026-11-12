@@ -8,6 +8,7 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import com.lin.hippyagent.core.i18n.FakeCoreStrings
 import org.junit.Test
 
 class TaskApprovalServiceTest {
@@ -37,7 +38,7 @@ class TaskApprovalServiceTest {
         coEvery { dao.update(any()) } returns Unit
         coEvery { audit.logToolCall(any(), any(), any(), any(), any(), any(), any(), any(), any()) } returns Unit
 
-        val svc = TaskApprovalService(dao, audit, null, this)
+        val svc = TaskApprovalService(dao, audit, null, this, FakeCoreStrings)
         svc.register(task, task.approvalNodes.first())
         svc.approve("node-1")
 
@@ -61,7 +62,7 @@ class TaskApprovalServiceTest {
         coEvery { dao.update(any()) } returns Unit
         coEvery { audit.logToolCall(any(), any(), any(), any(), any(), any(), any(), any(), any()) } returns Unit
 
-        val svc = TaskApprovalService(dao, audit, null, this)
+        val svc = TaskApprovalService(dao, audit, null, this, FakeCoreStrings)
         svc.register(task, task.approvalNodes.first())
         svc.reject("node-1", reason = "不同意")
 
@@ -83,7 +84,7 @@ class TaskApprovalServiceTest {
         coEvery { dao.update(any()) } returns Unit
         coEvery { audit.logToolCall(any(), any(), any(), any(), any(), any(), any(), any(), any()) } returns Unit
 
-        val svc = TaskApprovalService(dao, audit, null, this)
+        val svc = TaskApprovalService(dao, audit, null, this, FakeCoreStrings)
         svc.register(task, task.approvalNodes.first())
         svc.modify("node-1", reason = "改一下")
 
@@ -102,7 +103,7 @@ class TaskApprovalServiceTest {
         coEvery { dao.findByApprovalNodeId(any()) } returns task
         coEvery { dao.update(any()) } returns Unit
 
-        val svc = TaskApprovalService(dao, audit, null, this)
+        val svc = TaskApprovalService(dao, audit, null, this, FakeCoreStrings)
         svc.approve("node-1")
 
         coVerify(exactly = 0) { dao.update(any()) }
@@ -117,7 +118,7 @@ class TaskApprovalServiceTest {
         coEvery { dao.findByApprovalNodeId(any()) } returns task
         coEvery { dao.update(any()) } returns Unit
 
-        val svc = TaskApprovalService(dao, audit, null, this)
+        val svc = TaskApprovalService(dao, audit, null, this, FakeCoreStrings)
         svc.approve("node-1")
 
         coVerify(exactly = 0) { dao.update(any()) }
@@ -130,7 +131,7 @@ class TaskApprovalServiceTest {
         coEvery { dao.findByApprovalNodeId(any()) } returns null
         coEvery { dao.update(any()) } returns Unit
 
-        val svc = TaskApprovalService(dao, audit, null, this)
+        val svc = TaskApprovalService(dao, audit, null, this, FakeCoreStrings)
         svc.approve("node-ghost")
 
         coVerify(exactly = 0) { dao.update(any()) }
@@ -147,7 +148,7 @@ class TaskApprovalServiceTest {
         coEvery { dao.update(any()) } returns Unit
         coEvery { audit.logToolCall(any(), any(), any(), any(), any(), any(), any(), any(), any()) } returns Unit
 
-        val svc = TaskApprovalService(dao, audit, null, this)
+        val svc = TaskApprovalService(dao, audit, null, this, FakeCoreStrings)
         svc.register(task, task.approvalNodes.first())
         runCurrent()
 
@@ -168,7 +169,7 @@ class TaskApprovalServiceTest {
         val audit = mockk<AuditLogger>()
         val task = taskWithNode()
 
-        val svc = TaskApprovalService(dao, audit, null, this)
+        val svc = TaskApprovalService(dao, audit, null, this, FakeCoreStrings)
         val returned = svc.register(task, task.approvalNodes.first())
         assertNotNull(returned)
         assertEquals(task.id, returned.id)
@@ -185,7 +186,7 @@ class TaskApprovalServiceTest {
         coEvery { dao.update(any()) } returns Unit
         coEvery { audit.logToolCall(any(), any(), any(), any(), any(), any(), any(), any(), any()) } returns Unit
 
-        val svc = TaskApprovalService(dao, audit, null, this)
+        val svc = TaskApprovalService(dao, audit, null, this, FakeCoreStrings)
         svc.register(task, task.approvalNodes.first())
         svc.approve("node-1")
 

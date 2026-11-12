@@ -72,7 +72,7 @@ val viewModelModule = module {
 
     viewModel { ModelProviderViewModel(store = get(), application = get()) }
 
-    viewModel { SettingsViewModel(repository = get(), secureStorage = get(), application = get(), storageManager = get(), agentFactory = get()) }
+    viewModel { SettingsViewModel(repository = get(), secureStorage = get(), application = get(), storageManager = get(), agentFactory = get(), coreStrings = get()) }
 
     viewModel { SystemHookViewModel(hookManager = get()) }
 
@@ -321,6 +321,10 @@ val appModule = module {
     single { AgentRepository(context = androidContext(), storageManager = get(), json = get()) }
 
     single { StorageManager(context = androidContext()) }
+
+    single<com.lin.hippyagent.core.i18n.CoreStrings> {
+        com.lin.hippyagent.i18n.AndroidCoreStrings(androidContext())
+    }
 
     single { SecureStorage(context = androidContext()) }
 

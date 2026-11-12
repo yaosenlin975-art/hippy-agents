@@ -2117,4 +2117,28 @@
     <string name="common_stopped">停止済み</string>
     <string name="common_up">上へ移動</string>
     <string name="risk_critical">重大</string>
+    <!-- core 层文案出口（CoreStrings） -->
+    <string name="core_task_started">開始しました</string>
+    <string name="core_step_failed">ステップ失敗: %1$s</string>
+    <string name="core_awaiting_approval">承認待ち: %1$s</string>
+    <string name="core_approval_prompt">ステップに承認が必要です: %1$s</string>
+    <string name="core_approval_passed">承認されました。続行します</string>
+    <string name="core_approval_rejected">ユーザーが承認を拒否しました</string>
+    <string name="core_approval_modified">ユーザーが変更しました。再実行します</string>
+    <string name="core_task_cancelled">キャンセルしました</string>
+    <string name="core_task_completed">タスク完了</string>
+    <string name="core_all_steps_completed">すべてのステップが完了しました</string>
+    <string name="core_notif_task_completed_title">タスク完了: %1$s</string>
+    <string name="core_notif_task_failed_title">タスク失敗: %1$s</string>
+    <string name="core_notif_status_change_title">タスク状態変更: %1$s</string>
+    <string name="core_approval_status_approved">承認</string>
+    <string name="core_approval_status_rejected">拒否</string>
+    <string name="core_approval_status_modified">変更</string>
+    <string name="core_approval_status_timeout">タイムアウト</string>
+    <string name="core_approval_status_pending">保留中</string>
+    <string name="core_approval_notif_title">承認%1$s</string>
+    <string name="core_approval_notif_body">タスク %1$s の承認%2$s</string>
+    <string name="core_approval_timeout_reason">承認タイムアウト</string>
+    <string name="core_storage_external">外部ストレージ（許可済み）</string>
+    <string name="core_storage_internal">内部ストレージ（アンインストールでデータが消えます）</string>
 </resources>

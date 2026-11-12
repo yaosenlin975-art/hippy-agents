@@ -1,5 +1,6 @@
 package com.lin.hippyagent.core.agent.task
 
+import com.lin.hippyagent.core.i18n.CoreStrings
 import com.lin.hippyagent.core.notification.NotificationCenter
 import com.lin.hippyagent.core.notification.NotificationEvent
 import com.lin.hippyagent.core.notification.NotificationPriority
@@ -27,6 +28,7 @@ class TaskApprovalService(
     private val auditLogger: AuditLogger,
     private val notificationCenter: NotificationCenter?,
     private val applicationScope: CoroutineScope,
+    private val strings: CoreStrings,
 ) {
     private val timeoutJobs = ConcurrentHashMap<String, Job>()
 
@@ -136,8 +138,8 @@ class TaskApprovalService(
                 id = "approval-${nodeId}-${updated.updatedAt}",
                 type = NotificationType.STATUS_CHANGE,
                 priority = NotificationPriority.NORMAL,
-                title = "审批${statusName(status)}",
-                body = "任务 ${task.title} 审批${statusName(status)}",
+                title = strings.approvalNotificationTitle(status),
+                body = strings.approvalNotificationBody(task.title, status),
                 source = "TaskApprovalService",
                 sourceType = "task.approval",
                 payload = "{\"taskId\":\"${task.id}\",\"nodeId\":\"$nodeId\",\"status\":\"${status.name}\"}",
@@ -151,7 +153,7 @@ class TaskApprovalService(
         val task = dao.getById(taskId) ?: return
         val node = task.approvalNodes.firstOrNull { it.id == nodeId } ?: return
         if (node.status != ApprovalStatus.PENDING) return
-        decide(nodeId, ApprovalStatus.TIMEOUT, decidedBy = "system", reason = "审批超时")
+        decide(nodeId, ApprovalStatus.TIMEOUT, decidedBy = "system", reason = strings.approvalTimeoutReason())
     }
 
     /**
@@ -165,13 +167,5 @@ class TaskApprovalService(
             .replace("_", "\\_")
         val pattern = "%\"id\":\"$escaped\"%"
         return runCatching { dao.findByApprovalNodeId(pattern) }.getOrNull()
-    }
-
-    private fun statusName(status: ApprovalStatus): String = when (status) {
-        ApprovalStatus.APPROVED -> "通过"
-        ApprovalStatus.REJECTED -> "拒绝"
-        ApprovalStatus.MODIFIED -> "修改"
-        ApprovalStatus.TIMEOUT -> "超时"
-        ApprovalStatus.PENDING -> "待决"
     }
 }
