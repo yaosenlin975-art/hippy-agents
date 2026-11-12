@@ -1,7 +1,9 @@
 package com.lin.hippyagent.core.agent
 
+import com.lin.hippyagent.core.model.TokenUsage
 import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -10,6 +12,7 @@ import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * AgentStreamProcessor.processMessageStream 同一会话 mutex 竞争回归测试（WS-20）。
@@ -26,7 +29,21 @@ class AgentStreamMutexQueueingTest {
 
     private fun agentWithMutex(mutex: Mutex): Agent {
         val agent = mockk<Agent>(relaxed = true)
+        // relaxed mock 会给 sessionContexts 生成一个假的 storage，取值返回 Object，
+        // 导致 processMessageStream 的 finally 里 sessionContexts[id] 强转 SessionContext 抛
+        // ClassCastException。这里换成真实 map，并让 getOrCreateSessionContext 共用同一份存储。
+        val contexts = ConcurrentHashMap<String, Agent.SessionContext>()
         every { agent.getOrCreateSessionMutex(any()) } returns mutex
+        every { agent.sessionContexts } returns contexts
+        every { agent.getOrCreateSessionContext(any()) } answers {
+            contexts.getOrPut(invocation.args[0] as String) { Agent.SessionContext(mutex = mutex) }
+        }
+        // 同理，relaxed mock 的 MutableStateFlow.value 也是 Object，finally 里读状态会 CCE。
+        every { agent._state } returns MutableStateFlow(AgentState(agentId = "agent-test"))
+        every { agent._tokenUsage } returns MutableStateFlow(TokenUsage())
+        // 与 mutex 排队无关的旁路：memoryExtractor 为 null 时 triggerMemoryExtraction 直接返回，
+        // 否则 relaxed mock 会造出假 scope 并在 launch 时抛 ClassCastException。
+        every { agent.memoryExtractor } returns null
         return agent
     }
 

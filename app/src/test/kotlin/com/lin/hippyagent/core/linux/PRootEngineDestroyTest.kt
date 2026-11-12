@@ -5,6 +5,7 @@ import io.mockk.mockk
 import org.junit.Assume.assumeFalse
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
@@ -104,6 +105,8 @@ class PRootEngineDestroyTest {
             Thread.sleep(50)
         }
         assertFalse("destroy() 后进程应已终止", process.isAlive)
-        assertEquals(-1, process.exitValue())
+        // 平台无关判定「确实被杀了」：Windows 强杀退出值为 1，Linux 为 137(SIGKILL)，
+        // 而 hangCommand 在超时内不会自行退出，非 0 即证明是 destroy() 杀掉而非自然结束。
+        assertNotEquals("destroy() 应强杀进程，而不是让它正常退出", 0, process.exitValue())
     }
 }

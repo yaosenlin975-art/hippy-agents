@@ -46,7 +46,10 @@ class InstallQueueRaceTest {
         val provider = BlockingProvider()
         val storeService = SkillStoreService(mockk<LinuxManager>(relaxed = true), mapOf(provider.key to provider))
         val queue = InstallQueue(
-            scope = backgroundScope,
+            // coroutines-test 1.9 的 advanceUntilIdle() 只在仍有前台任务时推进；
+            // 队列挂在 backgroundScope 上的话，这些后台任务永远不会被执行，表现为 provider.install 从未被调用。
+            // 这里改用测试自身的 scope，让队列任务成为前台任务，测试结束时也会等待它们收尾。
+            scope = this,
             storeService = storeService,
             context = context,
             skillManager = mockk<SkillManager>(relaxed = true)
