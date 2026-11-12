@@ -120,7 +120,7 @@ class RoomMemoryRepositoryImpl(
     override suspend fun searchFtsByAgentId(query: String, agentId: String, limit: Int): List<CommonMemoryEntry> {
         val ftsQuery = ChineseTokenizer.segmentForSearch(query)
         val results = if (ftsQuery.isBlank()) {
-            dao.findActiveByAgentId(agentId).map { it.toCommonMemoryEntry() }
+            dao.findActiveByAgentId(agentId, limit).map { it.toCommonMemoryEntry() }
         } else {
             dao.searchFtsByAgentId(ftsQuery, agentId, limit).map { it.toCommonMemoryEntry() }
         }
@@ -202,15 +202,15 @@ class RoomMemoryRepositoryImpl(
     }
 
     override suspend fun findActive(limit: Int): List<CommonMemoryEntry> {
-        return sanitizeUntrustedEntries(dao.findActive().take(limit).map { it.toCommonMemoryEntry() })
+        return sanitizeUntrustedEntries(dao.findActive(limit).map { it.toCommonMemoryEntry() })
     }
 
     override suspend fun findAll(limit: Int): List<CommonMemoryEntry> {
-        return sanitizeUntrustedEntries(dao.findAll().take(limit).map { it.toCommonMemoryEntry() })
+        return sanitizeUntrustedEntries(dao.findAll(limit).map { it.toCommonMemoryEntry() })
     }
 
     override suspend fun findActiveByAgentId(agentId: String, limit: Int): List<CommonMemoryEntry> {
-        return sanitizeUntrustedEntries(dao.findActiveByAgentId(agentId).take(limit).map { it.toCommonMemoryEntry() })
+        return sanitizeUntrustedEntries(dao.findActiveByAgentId(agentId, limit).map { it.toCommonMemoryEntry() })
     }
 
     // ============ 合并/冲突 ============

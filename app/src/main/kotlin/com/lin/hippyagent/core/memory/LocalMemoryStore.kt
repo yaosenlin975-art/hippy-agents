@@ -31,9 +31,21 @@ class LocalMemoryStore(
         prettyPrint = false
     }
 
+    private val loadOnce = java.util.concurrent.atomic.AtomicBoolean(false)
+    private val loadLock = Any()
+
     init {
         memoryDir.mkdirs()
-        loadFromDisk()
+    }
+
+    /** 首次访问时才读盘，避免启动阶段同步扫描整个记忆目录；双检锁保证并发首访等到加载完成 */
+    private fun ensureLoaded() {
+        if (loadOnce.get()) return
+        synchronized(loadLock) {
+            if (loadOnce.get()) return
+            loadFromDisk()
+            loadOnce.set(true)
+        }
     }
 
     /** 启动时从磁盘加载所有持久化条目 */
@@ -87,6 +99,7 @@ class LocalMemoryStore(
 
     override suspend fun addEntry(entry: MemoryEntry): Result<String> = withContext(Dispatchers.IO) {
         runCatching {
+            ensureLoaded()
             val id = entry.id.ifBlank { UUID.randomUUID().toString() }
             val newEntry = entry.copy(id = id)
             entries[id] = newEntry
@@ -96,11 +109,15 @@ class LocalMemoryStore(
     }
 
     override suspend fun getEntry(id: String): Result<MemoryEntry?> = withContext(Dispatchers.IO) {
-        runCatching { entries[id] }
+        runCatching {
+            ensureLoaded()
+            entries[id]
+        }
     }
 
     override suspend fun deleteEntry(id: String): Result<Unit> = withContext(Dispatchers.IO) {
         runCatching {
+            ensureLoaded()
             entries.remove(id)
             deleteFromDisk(id)
             Unit
@@ -109,6 +126,7 @@ class LocalMemoryStore(
 
     override suspend fun updateEntry(id: String, content: String): Result<Unit> = withContext(Dispatchers.IO) {
         runCatching {
+            ensureLoaded()
             val entry = entries[id] ?: return@runCatching
             val updated = entry.copy(content = content, timestamp = System.currentTimeMillis())
             entries[id] = updated
@@ -119,6 +137,7 @@ class LocalMemoryStore(
 
     override suspend fun search(query: MemoryQuery): Result<List<SearchResult>> = withContext(Dispatchers.IO) {
         runCatching {
+            ensureLoaded()
             entries.values
                 .filter { entry ->
                     if (query.memoryTypes.isNotEmpty()) {
@@ -141,12 +160,19 @@ class LocalMemoryStore(
     }
 
     override suspend fun getAll(): Result<List<MemoryEntry>> = withContext(Dispatchers.IO) {
-        runCatching { entries.values.toList() }
+        runCatching {
+            ensureLoaded()
+            entries.values.toList()
+        }
     }
 
     override suspend fun clear(): Result<Unit> = withContext(Dispatchers.IO) {
         runCatching<Unit> {
-            entries.clear()
+            // 清空语义不需要先读盘：与加载互斥后直接置位再清
+            synchronized(loadLock) {
+                loadOnce.set(true)
+                entries.clear()
+            }
             // 清除磁盘上所有 JSON 文件
             memoryDir.listFiles { f -> f.extension == "json" }?.forEach { it.delete() }
         }
