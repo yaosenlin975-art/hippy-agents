@@ -43,9 +43,8 @@ class FailoverRetryTest {
 
         assertEquals(FailoverAction.RETRY_SAME, first.action)
         assertEquals(FailoverAction.RETRY_SAME, later.action)
-        assertEquals(
+        org.junit.Assert.assertTrue(
             "重试次数应参与退避计算",
-            true,
             later.retryDelayMs >= first.retryDelayMs
         )
     }

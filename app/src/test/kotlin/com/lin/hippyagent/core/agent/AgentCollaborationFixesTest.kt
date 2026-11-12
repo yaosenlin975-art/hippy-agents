@@ -1,5 +1,7 @@
 package com.lin.hippyagent.core.agent
 
+import com.lin.hippyagent.core.agent.collaboration.AgentResult
+import com.lin.hippyagent.core.agent.collaboration.selectBestResult
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
