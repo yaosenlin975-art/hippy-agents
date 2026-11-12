@@ -2,6 +2,7 @@ package com.lin.hippyagent.core.model.health
 
 import com.lin.hippyagent.core.model.ModelProvider
 import com.lin.hippyagent.core.model.ModelProviderStore
+import com.lin.hippyagent.core.storage.SecureStorage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
@@ -11,11 +12,11 @@ import java.net.HttpURLConnection
 import java.net.URL
 
 class ModelProviderHealthService(
-    private val providerStore: ModelProviderStore
+    private val providerStore: ModelProviderStore,
+    private val secureStorage: SecureStorage? = null
 ) {
     suspend fun checkAllProviders(): HealthCheckSummary = withContext(Dispatchers.IO) {
-        val providers = providerStore.providers.first()
-            .filter { it.enabled && it.apiKey.isNotBlank() && !it.isVirtual }
+        val providers = eligibleProviders(providerStore.providers.first(), secureStorage)
         val statuses = providers.map { provider ->
             checkProvider(provider)
         }
@@ -71,9 +72,9 @@ class ModelProviderHealthService(
 
     private fun probeProvider(provider: ModelProvider): ProbeResult {
         val baseUrl = provider.baseUrl.removeSuffix("/")
-        val apiKey = provider.apiKey
+        val apiKey = resolveApiKey(provider, secureStorage)
 
-        val modelsUrl = "$baseUrl/v1/models"
+        val modelsUrl = modelsEndpoint(baseUrl)
         val (code, _) = httpGet(modelsUrl, apiKey)
         if (code == 200) {
             return ProbeResult(healthy = true)
@@ -160,4 +161,20 @@ class ModelProviderHealthService(
     companion object {
         const val HEALTH_CHECK_TIMEOUT_MS: Long = 5000L
     }
+}
+
+/** 密钥可能只存在 SecureStorage（设置页不落库明文），判定「已配置」必须合并两处来源。 */
+internal fun resolveApiKey(provider: ModelProvider, secureStorage: SecureStorage?): String =
+    secureStorage?.getApiKey(provider.id)?.takeIf { it.isNotBlank() } ?: provider.apiKey
+
+internal fun eligibleProviders(
+    providers: List<ModelProvider>,
+    secureStorage: SecureStorage?
+): List<ModelProvider> =
+    providers.filter { it.enabled && !it.isVirtual && resolveApiKey(it, secureStorage).isNotBlank() }
+
+/** baseUrl 已带 /v1 时不再重复拼接，避免 /v1/v1/models。 */
+internal fun modelsEndpoint(baseUrl: String): String {
+    val trimmed = baseUrl.trimEnd('/')
+    return if (trimmed.endsWith("/v1")) "$trimmed/models" else "$trimmed/v1/models"
 }

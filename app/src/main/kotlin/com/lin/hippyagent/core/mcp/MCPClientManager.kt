@@ -4,8 +4,16 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.add
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
 import com.lin.hippyagent.core.util.UrlSafetyChecker
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -101,7 +109,14 @@ class MCPClient(
         withTimeoutOrNull(timeout) {
             runCatching {
                 val id = ++idCounter
-                val json = """{"jsonrpc":"2.0","id":$id,"method":"tools/call","params":{"name":"$toolName","arguments":${mapToJson(arguments)}}}"""
+                val json = buildJsonRpcRequest(
+                    id = id,
+                    method = "tools/call",
+                    params = buildJsonObject {
+                        put("name", toolName)
+                        put("arguments", mapToJsonElement(arguments))
+                    }
+                )
                 when (transport) {
                     "stdio" -> sendStdio(json)
                     "streamable_http" -> sendStreamableHttp(json)
@@ -117,7 +132,7 @@ class MCPClient(
         withTimeoutOrNull(timeout) {
             runCatching {
                 val id = ++idCounter
-                val json = """{"jsonrpc":"2.0","id":$id,"method":"tools/list","params":{}}"""
+                val json = buildJsonRpcRequest(id = id, method = "tools/list", params = buildJsonObject { })
                 when (transport) {
                     "stdio" -> sendStdio(json)
                     "streamable_http" -> sendStreamableHttp(json)
@@ -221,16 +236,29 @@ class MCPClient(
         }
     }
 
-    private fun mapToJson(map: Map<String, Any>): String {
-        return map.entries.joinToString(",", "{", "}") { (k, v) ->
-            "\"$k\":${when (v) {
-                is String -> "\"${v.replace("\"", "\\\"")}\""
-                is Boolean, is Number -> v.toString()
-                is Map<*, *> -> mapToJson(v as Map<String, Any>)
-                is List<*> -> v.joinToString(",", "[", "]") { "\"$it\"" }
-                else -> "\"$v\""
-            }}"
+    /** 用 kotlinx.serialization 构造 JSON-RPC，换行/反斜杠/控制字符由序列化器转义。 */
+    fun buildJsonRpcRequest(id: Int, method: String, params: JsonObject): String =
+        buildJsonObject {
+            put("jsonrpc", "2.0")
+            put("id", id)
+            put("method", method)
+            put("params", params)
+        }.toString()
+
+    fun mapToJsonElement(map: Map<String, Any>): JsonObject = buildJsonObject {
+        map.forEach { (k, v) -> put(k, toJsonElement(v)) }
+    }
+
+    private fun toJsonElement(value: Any?): JsonElement = when (value) {
+        null -> JsonNull
+        is String -> JsonPrimitive(value)
+        is Boolean -> JsonPrimitive(value)
+        is Number -> JsonPrimitive(value)
+        is Map<*, *> -> buildJsonObject {
+            value.forEach { (k, v) -> put(k.toString(), toJsonElement(v)) }
         }
+        is List<*> -> buildJsonArray { value.forEach { add(toJsonElement(it)) } }
+        else -> JsonPrimitive(value.toString())
     }
 }
 
