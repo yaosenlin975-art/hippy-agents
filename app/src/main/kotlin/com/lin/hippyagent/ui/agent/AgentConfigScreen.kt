@@ -62,7 +62,9 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.lin.hippyagent.R
 import com.lin.hippyagent.ui.chat.ModelSwitchSheet
 import com.lin.hippyagent.ui.components.HippyTopBar
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -111,11 +113,13 @@ fun AgentConfigScreen(
     ) { uri: Uri? ->
         uri?.let {
             scope.launch {
+                val tempFile = java.io.File(context.cacheDir, "skill_install.zip")
                 try {
-                    val tempFile = java.io.File(context.cacheDir, "skill_install.zip")
-                    context.contentResolver.openInputStream(it)?.use { input ->
-                        tempFile.outputStream().use { output ->
-                            input.copyTo(output)
+                    withContext(Dispatchers.IO) {
+                        context.contentResolver.openInputStream(it)?.use { input ->
+                            tempFile.outputStream().use { output ->
+                                input.copyTo(output)
+                            }
                         }
                     }
                     val result = skillManager.installSkillFromZip(tempFile.absolutePath)
@@ -127,9 +131,10 @@ fun AgentConfigScreen(
                             installResultMessage = context.getString(R.string.agent_skill_install_failed, e.message ?: "")
                         }
                     )
-                    tempFile.delete()
                 } catch (e: Exception) {
                     installResultMessage = context.getString(R.string.agent_skill_install_failed, e.message ?: "")
+                } finally {
+                    tempFile.delete()
                 }
             }
         }

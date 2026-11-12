@@ -35,6 +35,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.semantics
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import timber.log.Timber
 import java.io.File
 
@@ -71,11 +72,13 @@ fun SkillPoolScreen(
     ) { uri: Uri? ->
         uri?.let {
             scope.launch {
+                val tempFile = File(context.cacheDir, "skill_install.zip")
                 try {
-                    val tempFile = File(context.cacheDir, "skill_install.zip")
-                    context.contentResolver.openInputStream(it)?.use { input ->
-                        tempFile.outputStream().use { output ->
-                            input.copyTo(output)
+                    withContext(Dispatchers.IO) {
+                        context.contentResolver.openInputStream(it)?.use { input ->
+                            tempFile.outputStream().use { output ->
+                                input.copyTo(output)
+                            }
                         }
                     }
 
@@ -89,11 +92,11 @@ fun SkillPoolScreen(
                             showInstallResult = context.getString(R.string.skill_pool_install_failed, e.message)
                         }
                     )
-
-                    tempFile.delete()
                 } catch (e: Exception) {
                     Timber.e(e, "Failed to install skill from ZIP")
                     showInstallResult = context.getString(R.string.skill_pool_install_failed, e.message)
+                } finally {
+                    tempFile.delete()
                 }
             }
         }
