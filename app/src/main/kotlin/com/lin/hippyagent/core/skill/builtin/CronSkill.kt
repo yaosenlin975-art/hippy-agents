@@ -5,6 +5,7 @@ import com.lin.hippyagent.core.agent.AgentFactory
 import com.lin.hippyagent.core.agent.session.SessionStore
 import com.lin.hippyagent.core.agent.processMessageStream
 import com.lin.hippyagent.core.agent.processMessage
+import com.lin.hippyagent.core.cron.CronScheduleParser
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -14,7 +15,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import timber.log.Timber
-import java.util.Calendar
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -27,6 +27,7 @@ class CronSkill(
     private val sessionStore: SessionStore
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val parser = CronScheduleParser()
     private val scheduledTasks = ConcurrentHashMap<String, ScheduledTask>()
 
     /**
@@ -158,35 +159,12 @@ class CronSkill(
     }
 
     /**
-     * 计算下一次执行的延迟毫秒数
-     * 支持简单的 cron 表达式（* * * * * 格式）
+     * 计算下一次执行的延迟毫秒数。
+     * 统一复用 [CronScheduleParser]，支持通配符/区间/步长/列表。
      */
     private fun calculateNextDelay(cronExpression: String): Long {
-        val parts = cronExpression.split(" ")
-        if (parts.size < 5) return 60_000L // 默认 1 分钟
-
-        val calendar = Calendar.getInstance()
-        calendar.set(Calendar.SECOND, 0)
-        calendar.set(Calendar.MILLISECOND, 0)
-
-        // 分钟
-        val minute = parts[0].toIntOrNull()
-        if (minute != null) {
-            calendar.set(Calendar.MINUTE, minute)
-        }
-
-        // 小时
-        val hour = parts[1].toIntOrNull()
-        if (hour != null) {
-            calendar.set(Calendar.HOUR_OF_DAY, hour)
-        }
-
-        // 如果时间已过，推迟到下一个执行时间
-        if (calendar.timeInMillis <= System.currentTimeMillis()) {
-            calendar.add(Calendar.DAY_OF_MONTH, 1)
-        }
-
-        return calendar.timeInMillis - System.currentTimeMillis()
+        val next = parser.nextFireTime(cronExpression) ?: return DEFAULT_DELAY_MS
+        return (next - System.currentTimeMillis()).coerceAtLeast(1L)
     }
 
     /**
@@ -196,6 +174,10 @@ class CronSkill(
         scheduledTasks.values.forEach { it.job?.cancel() }
         scheduledTasks.clear()
         scope.cancel()
+    }
+
+    companion object {
+        private const val DEFAULT_DELAY_MS = 60_000L
     }
 }
 

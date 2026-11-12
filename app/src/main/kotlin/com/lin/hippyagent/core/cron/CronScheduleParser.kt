@@ -37,14 +37,14 @@ class CronScheduleParser(
         return computeNextFire(schedule, from)
     }
 
-    private fun parseField(field: String, min: Int, max: Int): IntRange {
+    private fun parseField(field: String, min: Int, max: Int): Set<Int> {
         val union = mutableSetOf<Int>()
         field.split(COMMA_REGEX).forEach { token ->
             union += expandToken(token.trim(), min, max)
         }
-        val sorted = union.filter { it in min..max }.sorted()
-        if (sorted.isEmpty()) return min..min
-        return sorted.first()..sorted.last()
+        val values = union.filter { it in min..max }.toSet()
+        if (values.isEmpty()) return setOf(min)
+        return values
     }
 
     private fun expandToken(token: String, min: Int, max: Int): Set<Int> {
@@ -58,7 +58,7 @@ class CronScheduleParser(
             when (dashSplit.size) {
                 1 -> {
                     val v = dashSplit[0].toIntOrNull()
-                    if (v == null) min..min else v..v
+                    if (v == null) min..min else if (stepSplit.size == 2) v..max else v..v
                 }
                 else -> {
                     val lo = dashSplit[0].toIntOrNull() ?: min
@@ -106,20 +106,13 @@ class CronScheduleParser(
             val dow = (cal.get(Calendar.DAY_OF_WEEK) - 1)
             val domOk = schedule.dayOfMonth.contains(dom)
             val dowOk = schedule.dayOfWeek.contains(dow)
-            val dayMatch = if (schedule.dayOfMonth.first == 1 && schedule.dayOfMonth.last == 31
-                && schedule.dayOfWeek.first == 0 && schedule.dayOfWeek.last == 6
-            ) {
-                true
-            } else if (schedule.dayOfWeek.first == 0 && schedule.dayOfWeek.last == 6
-                && !(schedule.dayOfMonth.first == 1 && schedule.dayOfMonth.last == 31)
-            ) {
-                dowOk
-            } else if (schedule.dayOfMonth.first == 1 && schedule.dayOfMonth.last == 31
-                && !(schedule.dayOfWeek.first == 0 && schedule.dayOfWeek.last == 6)
-            ) {
-                domOk
-            } else {
-                domOk || dowOk
+            val domIsWildcard = schedule.dayOfMonth == FULL_DAY_OF_MONTH
+            val dowIsWildcard = schedule.dayOfWeek == FULL_DAY_OF_WEEK
+            val dayMatch = when {
+                domIsWildcard && dowIsWildcard -> true
+                dowIsWildcard -> domOk
+                domIsWildcard -> dowOk
+                else -> domOk || dowOk
             }
             if (!dayMatch) {
                 advanceDay(cal)
@@ -170,6 +163,8 @@ class CronScheduleParser(
         private val COMMA_REGEX = Regex(",")
         private val SLASH_REGEX = Regex("/")
         private val DASH_REGEX = Regex("-")
+        private val FULL_DAY_OF_MONTH = (1..31).toSet()
+        private val FULL_DAY_OF_WEEK = (0..6).toSet()
         private const val FOUR_YEARS_MS = 4L * 365L * 24L * 60L * 60L * 1000L
         private const val MAX_ITERATIONS = 5_000_000
     }

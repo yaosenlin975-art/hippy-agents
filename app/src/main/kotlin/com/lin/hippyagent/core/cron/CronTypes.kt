@@ -6,18 +6,18 @@ import kotlinx.serialization.Serializable
 data class CronSchedule(
     val raw: String,
     val fieldCount: Int,
-    @Serializable(with = NullableIntRangeSerializer::class)
-    val second: IntRange? = null,
-    @Serializable(with = IntRangeSerializer::class)
-    val minute: IntRange,
-    @Serializable(with = IntRangeSerializer::class)
-    val hour: IntRange,
-    @Serializable(with = IntRangeSerializer::class)
-    val dayOfMonth: IntRange,
-    @Serializable(with = IntRangeSerializer::class)
-    val month: IntRange,
-    @Serializable(with = IntRangeSerializer::class)
-    val dayOfWeek: IntRange
+    @Serializable(with = NullableIntSetSerializer::class)
+    val second: Set<Int>? = null,
+    @Serializable(with = IntSetSerializer::class)
+    val minute: Set<Int>,
+    @Serializable(with = IntSetSerializer::class)
+    val hour: Set<Int>,
+    @Serializable(with = IntSetSerializer::class)
+    val dayOfMonth: Set<Int>,
+    @Serializable(with = IntSetSerializer::class)
+    val month: Set<Int>,
+    @Serializable(with = IntSetSerializer::class)
+    val dayOfWeek: Set<Int>
 )
 
 enum class CronRunStatus { SUCCESS, FAILED, SKIPPED }
