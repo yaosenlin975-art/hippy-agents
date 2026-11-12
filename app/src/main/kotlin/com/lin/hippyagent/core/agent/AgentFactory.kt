@@ -157,9 +157,8 @@ class AgentFactory(
 
         skillLifecycleManager?.activateSkills(profile.skills)
 
-        if (profile.disabledTools.isNotEmpty()) {
-            toolRegistry.setAgentDenyList(profile.agentId, profile.disabledTools)
-        }
+        // 无条件下发：disabledTools 为空表示「全部启用」，必须覆盖进程内残留的旧 deny 规则
+        toolRegistry.setAgentDenyList(profile.agentId, profile.disabledTools)
 
         // 将可用技能完整复制到智能体工作区（首次，不主动覆盖）
         if (profile.skills.isNotEmpty()) {

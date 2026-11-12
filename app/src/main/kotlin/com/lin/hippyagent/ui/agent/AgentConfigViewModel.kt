@@ -20,10 +20,30 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import timber.log.Timber
 import java.io.File
 
 private val NAME_REGEX = Regex("""(- \*\*名字[：:]\*\*\s*)(.+)""")
+
+/**
+ * 把名字写进 PROFILE.md 正文（agent.json 之外的第二处落点）。
+ *
+ * 纯函数，便于单测：名字里的换行会被压平，避免写坏 Markdown；
+ * 正则替换用 lambda，名字含 $ / \ 时不会被当成替换组引用。
+ */
+internal fun applyNameToProfileMd(content: String, name: String): String {
+    val safeName = name.replace("\r", " ").replace("\n", " ").trim()
+    if (safeName.isBlank()) return content
+    if (NAME_REGEX.containsMatchIn(content)) {
+        return NAME_REGEX.replace(content) { match ->
+            "${match.groupValues[1]}$safeName"
+        }
+    }
+    val nameLine = "- **名字**: $safeName\n"
+    return if (content.isNotBlank()) nameLine + content else nameLine
+}
 
 @Immutable
 data class AgentConfigUiState(
@@ -49,6 +69,9 @@ class AgentConfigViewModel(
     val uiState: StateFlow<AgentConfigUiState> = _uiState.asStateFlow()
 
     private var autoSaveJob: Job? = null
+
+    /** PROFILE.md 名字同步的串行闸门：防止连续输入时多次读改写互相覆盖 */
+    private val nameSyncMutex = Mutex()
 
     init {
         loadAgent()
@@ -165,7 +188,7 @@ class AgentConfigViewModel(
             }
         }
         mdFiles.addAll(agent.coreFiles)
-        mdFiles.sorted().distinct()
+        return mdFiles.sorted().distinct()
     }
 
     /** @deprecated 使用 loadWorkspaceMdFilesSync 替代，已内联到 loadAgent 流程中 */
@@ -187,7 +210,8 @@ class AgentConfigViewModel(
     private fun syncNameToProfileMd(name: String) {
         if (name.isBlank()) return
         viewModelScope.launch {
-            syncNameToProfileMdSync(agentId, name)
+            // 单写入者：每次按键都会触发一次读改写，必须串行，否则后一次会用旧内容覆盖前一次
+            nameSyncMutex.withLock { syncNameToProfileMdSync(agentId, name) }
         }
     }
 
@@ -196,15 +220,7 @@ class AgentConfigViewModel(
         if (name.isBlank()) return
         repository.readCoreFile(agentId, "PROFILE.md")
             .onSuccess { content ->
-                val updated = if (NAME_REGEX.containsMatchIn(content)) {
-                    NAME_REGEX.replace(content) { match ->
-                        "${match.groupValues[1]}$name"
-                    }
-                } else {
-                    val nameLine = "- **名字**: $name\n"
-                    if (content.isNotBlank()) nameLine + content else nameLine
-                }
-                repository.writeCoreFile(agentId, "PROFILE.md", updated)
+                repository.writeCoreFile(agentId, "PROFILE.md", applyNameToProfileMd(content, name))
             }
     }
 
@@ -225,7 +241,8 @@ class AgentConfigViewModel(
                 val toolRegistry: com.lin.hippyagent.core.tools.ToolRegistry? = try {
                     org.koin.java.KoinJavaComponent.getKoin().get()
                 } catch (_: Exception) { null }
-                toolRegistry?.setAgentToolAccess(newAgent.agentId, disabledTools.toSet())
+                // 这里下发的是「禁用表」，不是 OWNER_ONLY 白名单；用错方法会让禁用项反成唯一可用项
+                toolRegistry?.setAgentDenyList(newAgent.agentId, disabledTools)
             }
             onCreated(newAgent.agentId)
         }
