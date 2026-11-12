@@ -13,6 +13,7 @@ import com.lin.hippyagent.core.security.SecuritySpanReporter
 import com.lin.hippyagent.core.security.injection.InjectionDetector
 import com.lin.hippyagent.core.tools.ToolCall
 import com.lin.hippyagent.core.tools.ToolContext
+import com.lin.hippyagent.core.tools.ToolInputRepair
 import com.lin.hippyagent.core.tools.ToolResult
 import com.lin.hippyagent.core.trace.SpanCollector
 import com.lin.hippyagent.core.trace.SpanContext
@@ -263,29 +264,11 @@ internal suspend fun Agent.executeToolCall(
         updateSessionState(sessionId) { it.copy(status = AgentStatus.EXECUTING_TOOL) }
 
         return try {
-            val arguments = toolCall.function.arguments.let { argsJson ->
-                try {
-                    val jsonElement = Json.parseToJsonElement(argsJson)
-                    if (jsonElement is JsonObject) {
-                        jsonElement.mapValues { (_, value) ->
-                            when (value) {
-                                is JsonPrimitive -> when {
-                                    value.isString -> value.content
-                                    value.content == "true" -> true
-                                    value.content == "false" -> false
-                                    else -> value.content.toLongOrNull() ?: value.content.toDoubleOrNull() ?: value.content
-                                }
-                                else -> value.toString()
-                            }
-                        }
-                    } else {
-                        emptyMap()
-                    }
-                } catch (e: Exception) {
-                    Timber.e(e, "Failed to parse tool arguments JSON: $argsJson")
-                    emptyMap()
-                }
-            }
+            // 离线模型常见 JSON 写法差异（双重编码/单引号/尾逗号/裸键）先修复，再按 inputSchema 归一类型
+            val arguments = ToolInputRepair.parse(
+                toolCall.function.arguments,
+                toolRegistry.getToolDefinition(toolCall.function.name)
+            )
 
             val pathKeys = setOf("path", "file_path", "filePath", "directory", "dir",
                 "source", "destination", "dest", "output", "input", "filename", "uri")

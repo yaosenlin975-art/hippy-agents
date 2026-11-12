@@ -1,0 +1,30 @@
+{
+  "version": 1,
+  "note": "离线模型能力目录：source=name 表示结论来自模型名规则（起步数据），后续可并入 models.dev 快照。pattern 支持前缀/后缀 * 通配，忽略大小写。",
+  "models": [
+    { "pattern": "gpt-4o*", "source": "name", "vision": true, "tools": true, "reasoning": false, "context_window": 128000 },
+    { "pattern": "gpt-4.1*", "source": "name", "vision": true, "tools": true, "reasoning": false, "context_window": 1000000 },
+    { "pattern": "gpt-5*", "source": "name", "vision": true, "tools": true, "reasoning": true, "context_window": 400000 },
+    { "pattern": "o1*", "source": "name", "vision": false, "tools": true, "reasoning": true, "context_window": 200000 },
+    { "pattern": "o3*", "source": "name", "vision": true, "tools": true, "reasoning": true, "context_window": 200000 },
+    { "pattern": "claude-3*", "source": "name", "vision": true, "tools": true, "reasoning": false, "context_window": 200000 },
+    { "pattern": "claude-4*", "source": "name", "vision": true, "tools": true, "reasoning": true, "context_window": 200000 },
+    { "pattern": "claude-sonnet-4*", "source": "name", "vision": true, "tools": true, "reasoning": true, "context_window": 200000 },
+    { "pattern": "gemini-1.5*", "source": "name", "vision": true, "tools": true, "reasoning": false, "context_window": 1000000 },
+    { "pattern": "gemini-2*", "source": "name", "vision": true, "tools": true, "reasoning": true, "context_window": 1000000 },
+    { "pattern": "*qwen-vl*", "source": "name", "vision": true, "tools": true, "reasoning": false, "context_window": 32768 },
+    { "pattern": "*qwen2-vl*", "source": "name", "vision": true, "tools": true, "reasoning": false, "context_window": 32768 },
+    { "pattern": "*qwen2.5-vl*", "source": "name", "vision": true, "tools": true, "reasoning": false, "context_window": 131072 },
+    { "pattern": "*qwen3*", "source": "name", "vision": false, "tools": true, "reasoning": true, "context_window": 131072 },
+    { "pattern": "*deepseek-r1*", "source": "name", "vision": false, "tools": true, "reasoning": true, "context_window": 65536 },
+    { "pattern": "*deepseek-v3*", "source": "name", "vision": false, "tools": true, "reasoning": false, "context_window": 65536 },
+    { "pattern": "*llava*", "source": "name", "vision": true, "tools": false, "reasoning": false, "context_window": 4096 },
+    { "pattern": "*minicpm-v*", "source": "name", "vision": true, "tools": false, "reasoning": false, "context_window": 32768 },
+    { "pattern": "*internvl*", "source": "name", "vision": true, "tools": false, "reasoning": false, "context_window": 32768 },
+    { "pattern": "*pixtral*", "source": "name", "vision": true, "tools": true, "reasoning": false, "context_window": 131072 },
+    { "pattern": "*moondream*", "source": "name", "vision": true, "tools": false, "reasoning": false, "context_window": 2048 },
+    { "pattern": "*whisper*", "source": "name", "vision": false, "tools": false, "reasoning": false, "context_window": 448 },
+    { "pattern": "*embed*", "source": "name", "vision": false, "tools": false, "reasoning": false, "context_window": 8192 },
+    { "pattern": "*rerank*", "source": "name", "vision": false, "tools": false, "reasoning": false, "context_window": 8192 }
+  ]
+}
