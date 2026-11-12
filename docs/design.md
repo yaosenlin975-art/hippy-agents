@@ -2455,14 +2455,14 @@
 - **已废弃**（2026-05-26）：随端侧模型管理 UI 一并移除
 - **代码已删除**（2026-11-12）：`core/ondevice/HuggingFaceSearchApi.kt` 随之清理（全仓无调用方）；HuggingFace 下载能力仍由 `HuggingFaceMirror` + `OnDeviceModelManager` 保留
 - **功能描述**：在端侧模型管理界面添加 Huggingface 模型浏览 Tab，支持在线搜索和浏览 Huggingface 上的端侧模型
-- **交互逻辑**
-  1. OnDeviceModelScreen 添加 TabRow，包含"模型管理"和"Huggingface | 模型管理"两个 Tab
-  2. HuggingFaceTab：顶部搜索栏 + 模型列表卡片
-  3. 搜索栏输入关键词，300ms 防抖后调用 HuggingFaceSearchApi 搜索
-  4. HuggingFaceSearchApi 调用 HF /api/models 接口，筛选支持 LiteRT-LM 格式的模型
-  5. 模型卡片显示：模型名称、描述、下载量、标签；添加下载按钮，支持直接下载 HF 模型
-  6. 点击模型卡片可查看详情或触发下载
-  7. OnDeviceModelManager 新增 customModels 内存映射，支持动态注册 HF 模型配置
+- **交互逻辑**（以下为废弃前设计，代码已移除，勿按此实现）
+  1. ~~OnDeviceModelScreen 添加 TabRow~~（界面已于 2026-05-26 移除）
+  2. ~~HuggingFaceTab：顶部搜索栏 + 模型列表卡片~~（已于 2026-05-26 移除）
+  3. ~~搜索栏输入关键词，300ms 防抖后调用 HuggingFaceSearchApi 搜索~~（`HuggingFaceSearchApi` 已于 2026-11-12 删除）
+  4. ~~HuggingFaceSearchApi 调用 HF /api/models 接口，筛选支持 LiteRT-LM 格式的模型~~（同上，已删除）
+  5. 模型卡片显示：模型名称、描述、下载量、标签；添加下载按钮，支持直接下载 HF 模型（界面已移除；下载能力保留在 `HuggingFaceMirror` + `OnDeviceModelManager`）
+  6. ~~点击模型卡片可查看详情或触发下载~~（界面已移除）
+  7. OnDeviceModelManager 新增 customModels 内存映射，支持动态注册 HF 模型配置（引擎侧保留）
 - **输入规则**：搜索关键词、Tab 切换
 - **输出结果**：Huggingface 模型搜索结果列表
 
