@@ -2,16 +2,12 @@ package com.lin.hippyagent.core.privilege
 
 import android.content.Context
 import android.content.pm.PackageManager
-import android.os.ParcelFileDescriptor
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
 import moe.shizuku.server.IRemoteProcess
 import moe.shizuku.server.IShizukuService
 import rikka.shizuku.Shizuku
-import java.io.BufferedReader
 import java.io.FileInputStream
-import java.io.InputStreamReader
 
 class ShizukuSystemApiBridge(
     private val context: Context
@@ -46,50 +42,62 @@ class ShizukuSystemApiBridge(
         }
     }
 
-    private suspend fun executeViaShizuku(cmd: String, timeoutMs: Long): Result<String> {
-        return withTimeoutOrNull(timeoutMs) {
-            runCatching {
-                val binder = Shizuku.getBinder()
-                    ?: throw IllegalStateException("Shizuku binder is null")
-                val service = IShizukuService.Stub.asInterface(binder)
-                val remoteProcess: IRemoteProcess = service.newProcess(
-                    arrayOf("sh", "-c", cmd), null, null
-                )
-                try {
-                    val stdout = readRemoteStream(remoteProcess.inputStream)
-                    val stderr = readRemoteStream(remoteProcess.errorStream)
-                    val exitCode = remoteProcess.waitFor()
-                    if (exitCode == 0) stdout
-                    else throw IllegalStateException("exit=$exitCode stderr=$stderr")
-                } finally {
-                    runCatching { remoteProcess.destroy() }
+    private fun executeViaShizuku(cmd: String, timeoutMs: Long): Result<String> {
+        return runCatching {
+            val binder = Shizuku.getBinder()
+                ?: throw IllegalStateException("Shizuku binder is null")
+            val service = IShizukuService.Stub.asInterface(binder)
+            val remoteProcess: IRemoteProcess = service.newProcess(
+                arrayOf("sh", "-c", cmd), null, null
+            )
+            try {
+                val stdoutPfd = remoteProcess.inputStream
+                val stderrPfd = remoteProcess.errorStream
+                val outcome = stdoutPfd.use { out ->
+                    stderrPfd.use { err ->
+                        runProcessWithTimeout(
+                            stdout = FileInputStream(out.fileDescriptor),
+                            stderr = FileInputStream(err.fileDescriptor),
+                            timeoutMs = timeoutMs,
+                            waitForExit = { remoteProcess.waitFor() },
+                            terminate = { remoteProcess.destroy() }
+                        )
+                    }
                 }
-            }
-        } ?: Result.failure(IllegalStateException("Shizuku execute timeout after ${timeoutMs}ms"))
-    }
-
-    private fun readRemoteStream(pfd: ParcelFileDescriptor): String {
-        return pfd.use { parcelFd ->
-            FileInputStream(parcelFd.fileDescriptor).use { fis ->
-                BufferedReader(InputStreamReader(fis)).use { it.readText() }
+                if (outcome.timedOut) {
+                    throw IllegalStateException("Shizuku execute timeout after ${timeoutMs}ms")
+                }
+                val exitCode = outcome.exitCode
+                    ?: throw IllegalStateException("Shizuku execute failed: no exit code")
+                if (exitCode == 0) outcome.stdout
+                else throw IllegalStateException("exit=$exitCode stderr=${outcome.stderr}")
+            } finally {
+                runCatching { remoteProcess.destroy() }
             }
         }
     }
 
-    private suspend fun executeViaRoot(cmd: String, timeoutMs: Long): Result<String> {
-        return withTimeoutOrNull(timeoutMs) {
-            runCatching {
-                val process = Runtime.getRuntime().exec(arrayOf("su", "-c", cmd))
-                try {
-                    val stdout = BufferedReader(InputStreamReader(process.inputStream)).use { it.readText() }
-                    val stderr = BufferedReader(InputStreamReader(process.errorStream)).use { it.readText() }
-                    val exitCode = process.waitFor()
-                    if (exitCode == 0) stdout
-                    else throw IllegalStateException("exit=$exitCode stderr=$stderr")
-                } finally {
-                    runCatching { process.destroy() }
+    private fun executeViaRoot(cmd: String, timeoutMs: Long): Result<String> {
+        return runCatching {
+            val process = Runtime.getRuntime().exec(arrayOf("su", "-c", cmd))
+            try {
+                val outcome = runProcessWithTimeout(
+                    stdout = process.inputStream,
+                    stderr = process.errorStream,
+                    timeoutMs = timeoutMs,
+                    waitForExit = { process.waitFor() },
+                    terminate = { process.destroyForcibly() }
+                )
+                if (outcome.timedOut) {
+                    throw IllegalStateException("Root execute timeout after ${timeoutMs}ms")
                 }
+                val exitCode = outcome.exitCode
+                    ?: throw IllegalStateException("Root execute failed: no exit code")
+                if (exitCode == 0) outcome.stdout
+                else throw IllegalStateException("exit=$exitCode stderr=${outcome.stderr}")
+            } finally {
+                runCatching { process.destroy() }
             }
-        } ?: Result.failure(IllegalStateException("Root execute timeout after ${timeoutMs}ms"))
+        }
     }
 }
