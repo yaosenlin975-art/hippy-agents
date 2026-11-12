@@ -25,7 +25,7 @@ import kotlinx.coroutines.sync.withLock
 import timber.log.Timber
 import java.io.File
 
-private val NAME_REGEX = Regex("""(- \*\*名字[：:]\*\*\s*)(.+)""")
+private val NAME_REGEX = Regex("""(- \*\*名字[：:]\*\*[：:]?\s*)(.+)""")
 
 /**
  * 把名字写进 PROFILE.md 正文（agent.json 之外的第二处落点）。
@@ -41,7 +41,7 @@ internal fun applyNameToProfileMd(content: String, name: String): String {
             "${match.groupValues[1]}$safeName"
         }
     }
-    val nameLine = "- **名字**: $safeName\n"
+    val nameLine = "- **名字：** $safeName\n"
     return if (content.isNotBlank()) nameLine + content else nameLine
 }
 
