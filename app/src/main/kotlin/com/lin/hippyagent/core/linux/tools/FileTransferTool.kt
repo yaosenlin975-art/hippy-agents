@@ -3,6 +3,7 @@ package com.lin.hippyagent.core.linux.tools
 import android.content.Context
 import android.os.Environment
 import com.lin.hippyagent.core.linux.LinuxManager
+import com.lin.hippyagent.core.security.PathGuard
 import com.lin.hippyagent.core.tools.Tool
 import com.lin.hippyagent.core.tools.ToolDefinition
 import com.lin.hippyagent.core.tools.ToolParameter
@@ -82,7 +83,9 @@ class FileTransferTool(
 
         val destPath = destination ?: "/mnt/shared/${sourceFile.name}"
         val sharedDir = linuxManager.getSharedPath()
-        val destFile = File(sharedDir, destPath.removePrefix("/"))
+        // 容器内路径语义：destination 是 guest 视角的共享目录内路径，落盘前按宿主 sharedDir 做越界校验
+        val destFile = PathGuard.resolveWithin(File(sharedDir), destPath.removePrefix("/"))
+            ?: return ToolResult(callId, false, error = "Destination escapes shared directory: $destPath")
 
         // 确保目标目录存在
         destFile.parentFile?.mkdirs()
@@ -103,7 +106,9 @@ class FileTransferTool(
         }
 
         val sharedDir = linuxManager.getSharedPath()
-        val sourceFile = File(sharedDir, source.removePrefix("/"))
+        // source 是 guest 视角的共享目录内路径，按宿主 sharedDir 校验后才允许读取
+        val sourceFile = PathGuard.resolveWithin(File(sharedDir), source.removePrefix("/"))
+            ?: return ToolResult(callId, false, error = "Source escapes shared directory: $source")
 
         if (!sourceFile.exists()) {
             return ToolResult(callId, false, error = "Source file not found in container: $source")

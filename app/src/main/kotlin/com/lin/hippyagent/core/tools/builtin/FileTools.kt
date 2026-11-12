@@ -1,6 +1,7 @@
 package com.lin.hippyagent.core.tools.builtin
 
 import android.content.Context
+import com.lin.hippyagent.core.security.PathGuard
 import com.lin.hippyagent.core.tools.FileLockManager
 import com.lin.hippyagent.core.tools.Tool
 import com.lin.hippyagent.core.tools.ToolContext
@@ -10,13 +11,14 @@ import com.lin.hippyagent.core.tools.ToolResult
 import java.io.File
 import timber.log.Timber
 
-/** 文件路径重定向：文件不存在时重定向到智能体工作区（仅相对路径） */
-private fun resolveFilePath(originalPath: String, ctx: ToolContext): String {
+/** 文件路径重定向：文件不存在时重定向到智能体工作区（仅相对路径，禁止 ../ 逃出工作区） */
+private fun resolveFilePath(originalPath: String, ctx: ToolContext): String? {
     val file = File(originalPath)
     if (file.exists()) return originalPath
     val workspace = ctx.workspace ?: return originalPath
     if (file.isAbsolute) return originalPath
-    val inWorkspace = File(workspace, originalPath.removePrefix("./"))
+    val inWorkspace = PathGuard.resolveWithin(workspace, originalPath.removePrefix("./"))
+        ?: return null
     return inWorkspace.absolutePath
 }
 
@@ -67,6 +69,7 @@ class ReadFileTool(private val fileLockManager: FileLockManager? = null) : Tool(
     override suspend fun execute(ctx: ToolContext, args: Map<String, Any>): ToolResult {
         val originalPath = getRequiredArgument(args, "file_path")
         val resolved = resolveFilePath(originalPath, ctx)
+            ?: return ToolResult(args["callId"] as? String ?: "", false, error = "Path escapes workspace: $originalPath")
         val newArgs = args.toMutableMap().also { it["file_path"] = resolved }
         return execute(newArgs)
     }
@@ -149,6 +152,7 @@ class WriteFileTool(private val context: Context, private val fileLockManager: F
     override suspend fun execute(ctx: ToolContext, args: Map<String, Any>): ToolResult {
         val originalPath = getRequiredArgument(args, "file_path")
         val resolved = resolveFilePath(originalPath, ctx)
+            ?: return ToolResult(args["callId"] as? String ?: "", false, error = "Path escapes workspace: $originalPath")
         val newArgs = args.toMutableMap().also { it["file_path"] = resolved }
         return execute(newArgs)
     }
@@ -179,7 +183,10 @@ class WriteFileTool(private val context: Context, private val fileLockManager: F
 
             val tempFile = File("$path.tmp")
             tempFile.writeText(content)
-            tempFile.renameTo(file)
+            if (!tempFile.renameTo(file)) {
+                tempFile.delete()
+                return ToolResult(callId, false, error = "Failed to write file: rename failed for $path")
+            }
             ToolResult(callId, true, output = output)
         } catch (e: Exception) {
             ToolResult(callId, false, error = "Failed to write file: ${e.message}")
@@ -233,6 +240,7 @@ class EditFileTool(private val fileLockManager: FileLockManager? = null) : Tool(
     override suspend fun execute(ctx: ToolContext, args: Map<String, Any>): ToolResult {
         val originalPath = getRequiredArgument(args, "file_path")
         val resolved = resolveFilePath(originalPath, ctx)
+            ?: return ToolResult(args["callId"] as? String ?: "", false, error = "Path escapes workspace: $originalPath")
         val newArgs = args.toMutableMap().also { it["file_path"] = resolved }
         return execute(newArgs)
     }
@@ -263,7 +271,10 @@ class EditFileTool(private val fileLockManager: FileLockManager? = null) : Tool(
             }
             val tempFile = File("$filePath.tmp")
             tempFile.writeText(newContent)
-            tempFile.renameTo(file)
+            if (!tempFile.renameTo(file)) {
+                tempFile.delete()
+                return ToolResult(callId, false, error = "Failed to edit file: rename failed for $filePath")
+            }
 
             val diffOutput = buildDiffOutput(filePath, lineBefore + 1, oldLineCount, newLineCount, normalizedOldText, newText)
             ToolResult(callId, true, output = diffOutput)
@@ -355,6 +366,7 @@ class AppendFileTool(private val context: Context, private val fileLockManager: 
     override suspend fun execute(ctx: ToolContext, args: Map<String, Any>): ToolResult {
         val originalPath = getRequiredArgument(args, "file_path")
         val resolved = resolveFilePath(originalPath, ctx)
+            ?: return ToolResult(args["callId"] as? String ?: "", false, error = "Path escapes workspace: $originalPath")
         val newArgs = args.toMutableMap().also { it["file_path"] = resolved }
         return execute(newArgs)
     }
@@ -400,6 +412,7 @@ class DeleteFileTool(private val fileLockManager: FileLockManager? = null) : Too
     override suspend fun execute(ctx: ToolContext, args: Map<String, Any>): ToolResult {
         val originalPath = getRequiredArgument(args, "file_path")
         val resolved = resolveFilePath(originalPath, ctx)
+            ?: return ToolResult(args["callId"] as? String ?: "", false, error = "Path escapes workspace: $originalPath")
         val newArgs = args.toMutableMap().also { it["file_path"] = resolved }
         return execute(newArgs)
     }

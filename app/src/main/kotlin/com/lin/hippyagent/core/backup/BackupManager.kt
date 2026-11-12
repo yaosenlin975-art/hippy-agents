@@ -1,6 +1,7 @@
 package com.lin.hippyagent.core.backup
 
 import android.content.Context
+import com.lin.hippyagent.core.security.PathGuard
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
@@ -270,7 +271,14 @@ class BackupManager(
         ZipInputStream(FileInputStream(zipFile)).use { zis ->
             var entry = zis.nextEntry
             while (entry != null) {
-                val outFile = File(destDir, entry.name)
+                // Security: prevent zip slip (entry 名含 ../ 或绝对路径时逃出 destDir)
+                val outFile = PathGuard.resolveWithin(destDir, entry.name)
+                if (outFile == null) {
+                    Timber.w("Skipping zip entry with path traversal: ${entry.name}")
+                    zis.closeEntry()
+                    entry = zis.nextEntry
+                    continue
+                }
                 if (!entry.isDirectory) {
                     outFile.parentFile?.mkdirs()
                     FileOutputStream(outFile).use { fos ->

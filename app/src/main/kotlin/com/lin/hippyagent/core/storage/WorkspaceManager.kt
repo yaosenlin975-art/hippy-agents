@@ -1,6 +1,7 @@
 package com.lin.hippyagent.core.storage
 
 import android.content.Context
+import com.lin.hippyagent.core.security.PathGuard
 import timber.log.Timber
 import java.io.File
 
@@ -121,7 +122,7 @@ class WorkspaceManager(
         val targetDir = if (relativePath.isEmpty()) {
             workspaceDir
         } else {
-            File(workspaceDir, relativePath)
+            resolveInWorkspace(agentId, relativePath) ?: return emptyList()
         }
 
         return if (targetDir.exists()) {
@@ -135,8 +136,7 @@ class WorkspaceManager(
      * 读取工作区文件
      */
     fun readFile(agentId: String, relativePath: String): String? {
-        val workspaceDir = getAgentWorkspaceDir(agentId)
-        val file = File(workspaceDir, relativePath)
+        val file = resolveInWorkspace(agentId, relativePath) ?: return null
         return if (file.exists() && file.isFile) {
             file.readText()
         } else {
@@ -149,8 +149,10 @@ class WorkspaceManager(
      */
     fun writeFile(agentId: String, relativePath: String, content: String): Boolean {
         return try {
-            val workspaceDir = getAgentWorkspaceDir(agentId)
-            val file = File(workspaceDir, relativePath)
+            val file = resolveInWorkspace(agentId, relativePath) ?: run {
+                Timber.w("Rejected workspace path outside root: $relativePath for agent: $agentId")
+                return false
+            }
             file.parentFile?.mkdirs()
             file.writeText(content)
             true
@@ -164,8 +166,7 @@ class WorkspaceManager(
      * 删除工作区文件
      */
     fun deleteFile(agentId: String, relativePath: String): Boolean {
-        val workspaceDir = getAgentWorkspaceDir(agentId)
-        val file = File(workspaceDir, relativePath)
+        val file = resolveInWorkspace(agentId, relativePath) ?: return false
         return if (file.exists() && file.isFile) {
             file.delete()
         } else {
@@ -177,10 +178,15 @@ class WorkspaceManager(
      * 检查工作区文件是否存在
      */
     fun fileExists(agentId: String, relativePath: String): Boolean {
-        val workspaceDir = getAgentWorkspaceDir(agentId)
-        val file = File(workspaceDir, relativePath)
+        val file = resolveInWorkspace(agentId, relativePath) ?: return false
         return file.exists() && file.isFile
     }
+
+    /**
+     * 把相对路径解析到 Agent 工作区内，越界（../、绝对路径、外指符号链接）返回 null。
+     */
+    private fun resolveInWorkspace(agentId: String, relativePath: String): File? =
+        PathGuard.resolveWithin(getAgentWorkspaceDir(agentId), relativePath)
 
     fun syncAgentSkillJson(agentId: String, skillId: String, skillName: String, skillDescription: String, source: String = "pool") {
         val workspaceDir = getAgentWorkspaceDir(agentId)
