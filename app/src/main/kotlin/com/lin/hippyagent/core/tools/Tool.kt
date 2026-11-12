@@ -6,6 +6,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withTimeout
+import java.util.concurrent.ConcurrentHashMap
 
 enum class ToolOwnership {
     OWNER_ONLY,
@@ -289,14 +290,16 @@ object BuiltinToolNames {
 }
 
 class ToolRegistry {
-    private val tools = mutableMapOf<String, Tool>()
+    // 技能会在运行期动态注册工具，而 Agent 同时枚举/执行工具；用并发容器避免
+    // ConcurrentModificationException，读取侧再 toList 拿稳定快照。
+    private val tools = ConcurrentHashMap<String, Tool>()
     private val _registeredTools = MutableStateFlow<Map<String, Tool>>(emptyMap())
     val registeredTools: Flow<Map<String, Tool>> = _registeredTools.asStateFlow()
 
     internal val ttlManager = ToolTTLManager()
     internal val accessController = ToolAccessController()
-    private val hiddenTools = mutableSetOf<String>()
-    private val deferredTools = mutableSetOf<String>()
+    private val hiddenTools: MutableSet<String> = ConcurrentHashMap.newKeySet()
+    private val deferredTools: MutableSet<String> = ConcurrentHashMap.newKeySet()
     val deferredToolRegistry = DeferredToolRegistry()
 
     @Volatile
@@ -341,10 +344,10 @@ class ToolRegistry {
 
     fun getToolDefinition(name: String): ToolDefinition? = tools[name]?.definition
 
-    fun getAllDefinitions(): List<ToolDefinition> = tools.values.map { it.definition }
+    fun getAllDefinitions(): List<ToolDefinition> = tools.values.toList().map { it.definition }
 
     fun getVisibleDefinitions(): List<ToolDefinition> {
-        return tools.values
+        return tools.values.toList()
             .filter { ttlManager.isVisible(it.definition.name) }
             .filter { it.definition.name !in hiddenTools }
             .map { it.definition }
@@ -358,7 +361,7 @@ class ToolRegistry {
     fun getDefinitionsForAgent(
         agentId: String
     ): List<ToolDefinition> {
-        return tools.values
+        return tools.values.toList()
             .filter { ttlManager.isVisible(it.definition.name) }
             .filter { tool -> accessController.isToolAccessible(tool.definition.name, agentId, tool.definition.ownership) }
             .map { it.definition }
