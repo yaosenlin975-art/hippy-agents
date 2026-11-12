@@ -16,7 +16,9 @@ import kotlinx.coroutines.launch
 data class TraceListUiState(
     val isLoading: Boolean = false,
     val traces: List<TraceSummaryRow> = emptyList(),
-    val error: String? = null
+    val error: String? = null,
+    /** 清空动作的瞬时错误，用 snackbar 展示，不覆盖列表状态。 */
+    val actionError: String? = null
 )
 
 @Immutable
@@ -90,7 +92,14 @@ class TraceViewModel(
     fun clearAllTraces() {
         viewModelScope.launch {
             runCatching { repository.deleteAll() }
-            loadTraceList()
+                .onSuccess { loadTraceList() }
+                .onFailure { e ->
+                    _listState.value = _listState.value.copy(actionError = e.message ?: e::class.java.simpleName)
+                }
         }
+    }
+
+    fun clearActionError() {
+        _listState.value = _listState.value.copy(actionError = null)
     }
 }

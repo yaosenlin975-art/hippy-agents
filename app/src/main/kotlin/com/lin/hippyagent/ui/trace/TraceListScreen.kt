@@ -26,18 +26,46 @@ fun TraceListScreen(
     onOpenStats: () -> Unit
 ) {
     val state by viewModel.listState.collectAsStateWithLifecycle()
+    var showClearConfirm by remember { mutableStateOf(false) }
+    val snackbarHostState = remember { SnackbarHostState() }
 
     LaunchedEffect(Unit) {
         viewModel.loadTraceList()
     }
 
+    LaunchedEffect(state.actionError) {
+        val message = state.actionError ?: return@LaunchedEffect
+        snackbarHostState.showSnackbar(message)
+        viewModel.clearActionError()
+    }
+
+    if (showClearConfirm) {
+        AlertDialog(
+            onDismissRequest = { showClearConfirm = false },
+            title = { Text(stringResource(R.string.trace_clear_confirm_title)) },
+            text = { Text(stringResource(R.string.trace_clear_confirm_message)) },
+            confirmButton = {
+                TextButton(onClick = {
+                    showClearConfirm = false
+                    viewModel.clearAllTraces()
+                }) { Text(stringResource(R.string.trace_clear), color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showClearConfirm = false }) {
+                    Text(stringResource(R.string.cancel))
+                }
+            }
+        )
+    }
+
     Scaffold(
+        snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             TopAppBar(
                 title = { Text(stringResource(R.string.trace_list_title)) },
                 actions = {
                     TextButton(onClick = onOpenStats) { Text(stringResource(R.string.trace_statistics)) }
-                    IconButton(onClick = { viewModel.clearAllTraces() },
+                    IconButton(onClick = { showClearConfirm = true },
                         modifier = Modifier.semantics(mergeDescendants = true) {}) {
                         Icon(Icons.Default.Delete, contentDescription = stringResource(R.string.trace_clear))
                     }

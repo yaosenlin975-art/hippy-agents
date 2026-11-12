@@ -2100,6 +2100,8 @@
     <string name="trace_request_label">请求消息:</string>
     <string name="trace_response_label">响应文本:</string>
     <string name="trace_clear">清空</string>
+    <string name="trace_clear_confirm_title">清空全部追踪记录？</string>
+    <string name="trace_clear_confirm_message">将删除所有追踪记录，且不可恢复。</string>
     <string name="chat_approval_close">关闭</string>
     <string name="chat_approval_command_detail">命令详情</string>
     <string name="chat_approval_risk_block">高风险操作</string>
