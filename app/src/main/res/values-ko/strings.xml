@@ -1334,6 +1334,7 @@
     <!-- 相机预览 -->
 
     <string name="camera_preview">카메라 미리보기</string>
+    <string name="camera_frame_count">캡처 %1$d 프레임</string>
     <!-- Core: Tool display names -->
 
     <string name="tool_display_read_file">파일 읽기</string>

@@ -102,6 +102,7 @@ interface ChatInputCallbacks {
     fun onAttachImage()
     fun onAttachFile()
     fun onTakePicture()
+    fun onToggleCameraPerception() {}
     fun onAddChip(chip: InputChip)
     fun onRemoveChip(chipId: String)
     fun onStartStt()
@@ -462,6 +463,14 @@ fun ChatInputBar(
                                 onClick = {
                                     showAttachMenu = false
                                     callbacks.onTakePicture()
+                                },
+                                leadingIcon = { Icon(Icons.Default.CameraAlt, null) }
+                            )
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.camera_preview)) },
+                                onClick = {
+                                    showAttachMenu = false
+                                    callbacks.onToggleCameraPerception()
                                 },
                                 leadingIcon = { Icon(Icons.Default.CameraAlt, null) }
                             )

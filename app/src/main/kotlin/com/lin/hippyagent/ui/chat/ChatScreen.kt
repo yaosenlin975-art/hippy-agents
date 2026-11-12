@@ -98,6 +98,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lin.hippyagent.core.agent.AgentStatus
 import com.lin.hippyagent.core.chat.ChatTurn
+import com.lin.hippyagent.core.accessibility.VisionFrameBuffer
+import com.lin.hippyagent.core.camera.CameraFramePusher
+import com.lin.hippyagent.ui.camera.CameraPreviewOverlay
+import org.koin.compose.koinInject
 import com.lin.hippyagent.core.chat.PermissionType
 import com.lin.hippyagent.core.security.RiskLevel
 import com.lin.hippyagent.core.skill.SkillManager
@@ -380,6 +384,11 @@ fun ChatScreen(
 
     var showFullScreenImage by remember { mutableStateOf<String?>(null) }
     var showForwardDialog by remember { mutableStateOf(false) }
+    var cameraPerceptionOn by remember { mutableStateOf(false) }
+    val visionFrameBuffer: VisionFrameBuffer = koinInject()
+    val cameraFramePusher = remember(visionFrameBuffer) {
+        CameraFramePusher(downstream = { visionFrameBuffer })
+    }
 
     fun exportSelectedMessages() {
         val markdown = viewModel.exportSelectedMessagesAsMarkdown()
@@ -628,6 +637,7 @@ fun ChatScreen(
                         override fun onAttachImage() { filePickers.launchImagePicker() }
                         override fun onAttachFile() { filePickers.launchFilePicker() }
                         override fun onTakePicture() { takePicture() }
+                        override fun onToggleCameraPerception() { cameraPerceptionOn = !cameraPerceptionOn }
                         override fun onAddChip(chip: InputChip) { inputViewModel.addChip(chip) }
                         override fun onRemoveChip(chipId: String) { inputViewModel.removeChip(chipId) }
                         override fun onStartStt() { startStt() }
@@ -704,6 +714,19 @@ fun ChatScreen(
                     onCancelFreeModelWarning = { viewModel.cancelFreeModelWarning() },
                     onSuppressFreeModelWarning = { viewModel.suppressFreeModelWarning() }
                 )
+
+                if (cameraPerceptionOn) {
+                    CameraPreviewOverlay(
+                        isActive = true,
+                        // 预览帧计数由浮层自己统计；感知链路走 framePusher → VisionFrameBuffer
+                        onFrameCaptured = { },
+                        framePusher = cameraFramePusher,
+                        onClose = { cameraPerceptionOn = false },
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(end = 16.dp, bottom = 24.dp)
+                    )
+                }
             }
             }
         }

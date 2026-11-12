@@ -1390,6 +1390,7 @@
     <!-- 相机预览 -->
 
     <string name="camera_preview">相机预览</string>
+    <string name="camera_frame_count">已采集 %1$d 帧</string>
     <!-- Core: Tool display names -->
 
     <string name="tool_display_read_file">读取文件</string>

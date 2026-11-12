@@ -172,6 +172,12 @@ dependencies {
     // Coil (图片加载)
     implementation("io.coil-kt:coil-compose:2.5.0")
 
+    // CameraX（相机预览与帧分析，相机感知链路）
+    implementation("androidx.camera:camera-core:1.3.4")
+    implementation("androidx.camera:camera-camera2:1.3.4")
+    implementation("androidx.camera:camera-lifecycle:1.3.4")
+    implementation("androidx.camera:camera-view:1.3.4")
+
     // Apache Commons Compress (for tar.gz extraction)
     implementation("org.apache.commons:commons-compress:1.26.0")
     implementation("org.tukaani:xz:1.9")

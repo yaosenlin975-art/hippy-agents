@@ -1377,6 +1377,7 @@
     <!-- 相机预览 -->
 
     <string name="camera_preview">Camera Preview</string>
+    <string name="camera_frame_count">Captured %1$d frames</string>
     <!-- Core: Tool display names -->
 
     <string name="tool_display_read_file">Read File</string>
