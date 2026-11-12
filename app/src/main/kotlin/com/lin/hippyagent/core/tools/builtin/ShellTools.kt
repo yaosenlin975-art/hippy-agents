@@ -10,6 +10,9 @@ class ExecuteShellTool(
     private val linuxManager: LinuxManager,
     private val defaultTimeoutMs: Long = 30000
 ) : Tool() {
+    /** shell 命令属于长任务，注册层截止时间放宽到 10 分钟（命令内部仍按 timeout 参数中断） */
+    override val timeoutMs: Long = 10 * 60_000L
+
     override val definition = ToolDefinition(
         name = "execute_shell",
         description = "Execute a shell command in the Linux environment",

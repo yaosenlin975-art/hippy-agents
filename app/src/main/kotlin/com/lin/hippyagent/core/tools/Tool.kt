@@ -1,8 +1,11 @@
 package com.lin.hippyagent.core.tools
 
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.withTimeout
 
 enum class ToolOwnership {
     OWNER_ONLY,
@@ -83,6 +86,12 @@ data class ToolContext(
 abstract class Tool {
     abstract val definition: ToolDefinition
 
+    /**
+     * 单次执行截止时间（毫秒）。超时后执行协程会被取消并返回结构化 TOOL_TIMEOUT 错误。
+     * 长任务工具（如 shell 命令）可显式覆盖。
+     */
+    open val timeoutMs: Long = DEFAULT_TIMEOUT_MS
+
     abstract suspend fun execute(arguments: Map<String, Any>): ToolResult
 
     open suspend fun execute(ctx: ToolContext, args: Map<String, Any>): ToolResult {
@@ -104,6 +113,11 @@ abstract class Tool {
     @JvmName("getOptionalArgumentWithDefault")
     protected fun getOptionalArgument(arguments: Map<String, Any>, key: String, defaultValue: String): String {
         return arguments[key]?.toString() ?: defaultValue
+    }
+
+    companion object {
+        /** 默认工具执行截止时间：60 秒 */
+        const val DEFAULT_TIMEOUT_MS = 60_000L
     }
 }
 
@@ -295,6 +309,7 @@ class ToolRegistry {
             val updatedDef = def.copy(displayName = displayName)
             object : Tool() {
                 override val definition = updatedDef
+                override val timeoutMs: Long = tool.timeoutMs
                 override suspend fun execute(arguments: Map<String, Any>): ToolResult = tool.execute(arguments)
                 override suspend fun execute(ctx: ToolContext, args: Map<String, Any>): ToolResult = tool.execute(ctx, args)
             }
@@ -414,14 +429,8 @@ class ToolRegistry {
         val permError = checkPermissions(tool)
         if (permError != null) return permError.copy(callId = toolCall.callId)
 
-        return try {
+        return executeWithTimeout(tool, toolCall.callId) {
             tool.execute(toolCall.arguments)
-        } catch (e: Exception) {
-            ToolResult(
-                callId = toolCall.callId,
-                success = false,
-                error = e.message ?: "Unknown error"
-            )
         }
     }
 
@@ -436,11 +445,34 @@ class ToolRegistry {
         val permError = checkPermissions(tool)
         if (permError != null) return permError.copy(callId = toolCall.callId)
 
-        return try {
+        return executeWithTimeout(tool, toolCall.callId) {
             tool.execute(ctx, toolCall.arguments)
+        }
+    }
+
+    /**
+     * 用工具声明的截止时间包裹执行：
+     * - 超时：取消工具协程（withTimeout 会等待其取消完成）并返回结构化 TOOL_TIMEOUT；
+     * - 外部取消：CancellationException 原样抛出，不当作普通失败吞掉。
+     */
+    private suspend fun executeWithTimeout(
+        tool: Tool,
+        callId: String,
+        block: suspend () -> ToolResult
+    ): ToolResult {
+        return try {
+            withTimeout(tool.timeoutMs) { block() }
+        } catch (e: TimeoutCancellationException) {
+            ToolResult(
+                callId = callId,
+                success = false,
+                error = "TOOL_TIMEOUT: 工具 ${tool.definition.name} 超过 ${tool.timeoutMs}ms 未完成，已中止"
+            )
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             ToolResult(
-                callId = toolCall.callId,
+                callId = callId,
                 success = false,
                 error = e.message ?: "Unknown error"
             )
