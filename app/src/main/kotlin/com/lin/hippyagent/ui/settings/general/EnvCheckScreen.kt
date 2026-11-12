@@ -37,6 +37,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -339,7 +340,21 @@ fun EnvCheckScreen(
     val context = LocalContext.current
     val isLinuxReady by linuxManager.isReady.collectAsStateWithLifecycle(initialValue = false)
     Timber.d("EnvCheckScreen: isLinuxReady=%s", isLinuxReady)
-    var envStates by remember { mutableStateOf(BUILTIN_ENV_ITEMS.map { EnvCheckState(name = it.name, isInstalled = null) }) }
+    var envSnapshot by rememberSaveable(stateSaver = EnvCheckSnapshotSaver) {
+        mutableStateOf(EnvCheckSnapshot(emptyList()))
+    }
+    val initialEnvStates = remember(context) {
+        BUILTIN_ENV_ITEMS.map { item ->
+            val isNativeNetwork = item.categoryRes == R.string.env_cat_network && item.name != "curl"
+            EnvCheckState(
+                name = item.name,
+                isInstalled = if (isNativeNetwork) true else null,
+                version = if (isNativeNetwork) context.getString(R.string.env_native_always_available) else ""
+            )
+        }
+    }
+    val envStates = envSnapshot.states.ifEmpty { initialEnvStates }
+    var isCacheLoaded by remember { mutableStateOf(false) }
     var isCheckingAll by remember { mutableStateOf(false) }
 
     // 从单例读取当前安装状态
@@ -357,23 +372,13 @@ fun EnvCheckScreen(
         }
     }
 
-    // 网络类（Android 原生）直接设为已就绪
+    // 读取缓存后再决定是否自动检测，避免缓存恢复与就绪事件竞争。
     LaunchedEffect(Unit) {
-        envStates = envStates.toMutableList().apply {
-            BUILTIN_ENV_ITEMS.forEachIndexed { i, item ->
-                if (item.categoryRes == R.string.env_cat_network && item.name != "curl") {
-                    this[i] = this[i].copy(isInstalled = true, version = context.getString(R.string.env_native_always_available))
-                }
-            }
+        val cached = loadCachedEnvSnapshot(context)
+        if (cached != null && envSnapshot.states.isEmpty()) {
+            envSnapshot = cached
         }
-    }
-
-    // 加载缓存状态（优先显示缓存结果，Linux 就绪后自动检测会覆盖）
-    LaunchedEffect(Unit) {
-        val cached = loadCachedEnvStates(context)
-        if (cached != null) {
-            envStates = cached
-        }
+        isCacheLoaded = true
     }
 
     // Linux 未就绪时自动尝试初始化（延迟等待 StateFlow 初始值同步）
@@ -390,9 +395,9 @@ fun EnvCheckScreen(
         }
     }
 
-    // Linux 就绪后自动检测（首次进入或从未就绪变为就绪时均触发）
-    LaunchedEffect(isLinuxReady) {
-        if (isLinuxReady) {
+    // 只在首次检测时自动运行；后续检测由用户显式触发。
+    LaunchedEffect(isLinuxReady, isCacheLoaded, envSnapshot.lastCheckedAt) {
+        if (isLinuxReady && isCacheLoaded && shouldAutoCheck(envSnapshot)) {
             isCheckingAll = true
             checkAllEnvs(linuxManager, BUILTIN_ENV_ITEMS, context) { newStates ->
                 val merged = envStates.toMutableList()
@@ -403,9 +408,10 @@ fun EnvCheckScreen(
                         merged[i] = s
                     }
                 }
-                envStates = merged
+                val updated = envSnapshot.copy(states = merged, lastCheckedAt = System.currentTimeMillis())
+                envSnapshot = updated
                 isCheckingAll = false
-                saveCachedEnvStates(context, newStates)
+                saveCachedEnvSnapshot(context, updated)
             }
         }
     }
@@ -512,9 +518,13 @@ fun EnvCheckScreen(
                                         isCheckingAll = true
                                         coroutineScope.launch {
                                             checkAllEnvs(linuxManager, BUILTIN_ENV_ITEMS, context) { newStates ->
-                                                envStates = newStates
+                                                val updated = envSnapshot.copy(
+                                                    states = newStates,
+                                                    lastCheckedAt = System.currentTimeMillis()
+                                                )
+                                                envSnapshot = updated
                                                 isCheckingAll = false
-                                                saveCachedEnvStates(context, newStates)
+                                                saveCachedEnvSnapshot(context, updated)
                                             }
                                         }
                                     }) {
@@ -568,9 +578,9 @@ fun EnvCheckScreen(
                                     val result = installEnv(linuxManager, envItem, context) { progress ->
                                         EnvInstallState.installProgress.value = progress
                                         android.os.Handler(android.os.Looper.getMainLooper()).post {
-                                            envStates = envStates.toMutableList().apply {
+                                            envSnapshot = envSnapshot.copy(states = envSnapshot.states.toMutableList().apply {
                                                 this[stateIndex] = this[stateIndex].copy(installProgress = progress)
-                                            }
+                                            })
                                         }
                                     }
                                     // 安装后等一下让文件系统同步 — proot 环境需要更长时间
@@ -636,18 +646,26 @@ fun EnvCheckScreen(
                                     EnvInstallState.installProgress.value = ""
                                     kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
                                         try {
-                                            envStates = envStates.toMutableList().apply {
+                                            envSnapshot = envSnapshot.copy(states = envSnapshot.states.toMutableList().apply {
                                                 this[stateIndex] = newState
-                                            }
+                                            })
                                             installingIndex = -1
                                         } catch (_: Exception) {
                                         }
-                                        val cachedStates = loadCachedEnvStates(context)?.toMutableList() ?: BUILTIN_ENV_ITEMS.map { EnvCheckState(name = it.name, isInstalled = null) }.toMutableList()
+                                        val cached = loadCachedEnvSnapshot(context)
+                                            ?: EnvCheckSnapshot(envStates, envSnapshot.lastCheckedAt)
+                                        val cachedStates = cached.states.toMutableList()
                                         val cachedIndex = cachedStates.indexOfFirst { it.name == BUILTIN_ENV_ITEMS[stateIndex].name }
                                         if (cachedIndex >= 0) {
                                             cachedStates[cachedIndex] = newState
                                         }
-                                        saveCachedEnvStates(context, cachedStates)
+                                        saveCachedEnvSnapshot(
+                                            context,
+                                            cached.copy(
+                                                states = cachedStates,
+                                                lastCheckedAt = listOfNotNull(cached.lastCheckedAt, envSnapshot.lastCheckedAt).maxOrNull()
+                                            )
+                                        )
                                     }
                                 }
                             }
@@ -941,10 +959,12 @@ private const val ENV_CACHE_PREFS = "env_check_cache"
 private const val ENV_CACHE_KEY = "cached_states"
 
 /** 保存环境检测状态到 SharedPreferences */
-private fun saveCachedEnvStates(context: android.content.Context, states: List<EnvCheckState>) {
+private fun saveCachedEnvSnapshot(context: android.content.Context, snapshot: EnvCheckSnapshot) {
     try {
-        val json = JSONObject()
-        states.forEach { state ->
+        val json = JSONObject().apply {
+            put("lastCheckedAt", snapshot.lastCheckedAt ?: JSONObject.NULL)
+        }
+        snapshot.states.forEach { state ->
             val obj = JSONObject().apply {
                 put("name", state.name)
                 put("isInstalled", state.isInstalled ?: JSONObject.NULL)
@@ -962,12 +982,12 @@ private fun saveCachedEnvStates(context: android.content.Context, states: List<E
 }
 
 /** 从 SharedPreferences 读取上次缓存的环境检测状态 */
-private fun loadCachedEnvStates(context: android.content.Context): List<EnvCheckState>? {
+private fun loadCachedEnvSnapshot(context: android.content.Context): EnvCheckSnapshot? {
     try {
         val prefs = context.getSharedPreferences(ENV_CACHE_PREFS, android.content.Context.MODE_PRIVATE)
         val raw = prefs.getString(ENV_CACHE_KEY, null) ?: return null
         val json = JSONObject(raw)
-        return BUILTIN_ENV_ITEMS.map { item ->
+        val states = BUILTIN_ENV_ITEMS.map { item ->
             val obj = json.optJSONObject(item.name) ?: return@map EnvCheckState(name = item.name, isInstalled = null)
             val isInstalled = if (obj.isNull("isInstalled")) null else obj.getBoolean("isInstalled")
             EnvCheckState(
@@ -976,6 +996,8 @@ private fun loadCachedEnvStates(context: android.content.Context): List<EnvCheck
                 version = obj.optString("version", "")
             )
         }
+        val lastCheckedAt = if (json.isNull("lastCheckedAt")) null else json.optLong("lastCheckedAt").takeIf { it > 0L }
+        return EnvCheckSnapshot(states, lastCheckedAt)
     } catch (e: Exception) {
         Timber.w(e, "Failed to load env cache")
         return null
