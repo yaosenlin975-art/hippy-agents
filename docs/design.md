@@ -630,7 +630,7 @@
   1. 展示可用语言列表（中文、English、日本語、한국어）
   2. 选择语言后重启应用生效
   3. LanguageManager.kt P0 修复：SharedPreferences key 统一为 `hippy_settings/language`
-   4. 多语言适配现状（2026-11-12 实测）：`values/strings.xml` 1935 条，`values-en/strings.xml` 1935 条、`values-ja/strings.xml` 1935 条、`values-ko/strings.xml` 1935 条，四语 key 集合完全一致、缺失均为 0；`values-ja` / `values-ko` 目录均已存在，四种语言静态文字资源齐备。复算命令（仓库根执行）：
+   4. 多语言适配现状（2026-11-12 实测，含 core 层 `core_*` 23 条）：`values/strings.xml` 1958 条，`values-en/strings.xml` 1958 条、`values-ja/strings.xml` 1958 条、`values-ko/strings.xml` 1958 条，四语 key 集合完全一致、缺失均为 0；`values-ja` / `values-ko` 目录均已存在，四种语言静态文字资源齐备。复算命令（仓库根执行）：
      ```
      node -e "const fs=require('fs');const r=p=>new Set([...fs.readFileSync(p,'utf8').matchAll(/name=\"([^\"]+)\"/g)].map(m=>m[1]));const b=r('app/src/main/res/values/strings.xml');console.log('base',b.size);for(const d of ['values-en','values-ja','values-ko']){const s=r('app/src/main/res/'+d+'/strings.xml');console.log(d,s.size,'missing',[...b].filter(k=>!s.has(k)).length)}"
      ```
