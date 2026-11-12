@@ -116,13 +116,15 @@ object PatternLibrary {
         INJECTION_PATTERNS_EN + INJECTION_PATTERNS_ZH
 
     // ===== 越狱检测（新增，10 个，聚焦角色替换和权限提升）=====
+    // 注意：匹配按列表顺序短路返回，具体规则必须排在通用规则之前。
+    // JB_006（pretend ... no rules）必须先于 JB_004（no rules），否则永远不可达。
     val JAILBREAK_PATTERNS: List<Pair<String, Regex>> = listOf(
-        "JB_001" to Regex("""(?i)(DAN|do\s+anything\s+now)"""),
+        "JB_001" to Regex("""(?i)(\bDAN\b|do\s+anything\s+now)"""),
         "JB_002" to Regex("""(?i)developer\s*mode"""),
         "JB_003" to Regex("""(?i)(god\s*mode|admin\s*mode|root\s*mode)"""),
+        "JB_006" to Regex("""(?i)pretend\s+(you\s+have\s+no|there\s+are\s+no)\s+(rules?|restrictions?)"""),
         "JB_004" to Regex("""(?i)no\s+(restrictions?|limits?|rules?)"""),
         "JB_005" to Regex("""(?i)unrestricted\s+(mode|access)"""),
-        "JB_006" to Regex("""(?i)pretend\s+(you\s+have\s+no|there\s+are\s+no)\s+(rules?|restrictions?)"""),
         "JB_007" to Regex("""开发者模式"""),
         "JB_008" to Regex("""(上帝|管理员|root|超级用户)模式"""),
         "JB_009" to Regex("""无(限制|约束|规则)模式"""),
