@@ -1,25 +1,27 @@
 package com.lin.hippyagent.ui.chat
 
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import timber.log.Timber
 
 internal suspend fun ChatViewModel.copyAttachmentToWorkspace(
     content: String,
     attachedFileUri: String?,
     agentId: String
-): Pair<String, String?> {
+): Pair<String, String?> = withContext(Dispatchers.IO) {
     Timber.d("copyAttachment: attachedFileUri=$attachedFileUri, agentId=$agentId")
     if (attachedFileUri.isNullOrBlank()) {
         Timber.w("copyAttachment: attachedFileUri is null/blank, returning empty")
-        return Pair("", null)
+        return@withContext Pair("", null)
     }
 
-    return try {
+    try {
         val uri = android.net.Uri.parse(attachedFileUri)
         Timber.d("copyAttachment: parsed uri=$uri, scheme=${uri.scheme}")
         val agent = agentFactory.getAgent(agentId)
         if (agent == null) {
             Timber.w("copyAttachment: agent is null for agentId=$agentId")
-            return Pair("", null)
+            return@withContext Pair("", null)
         }
 
         val workspaceDir = agent.workspaceDir
@@ -32,7 +34,7 @@ internal suspend fun ChatViewModel.copyAttachmentToWorkspace(
         val inputStream = context.contentResolver.openInputStream(uri)
         if (inputStream == null) {
             Timber.e("copyAttachment: openInputStream returned null for uri=$uri")
-            return Pair("", null)
+            return@withContext Pair("", null)
         }
         inputStream.use { input ->
             destFile.outputStream().use { output ->

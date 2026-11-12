@@ -5,11 +5,18 @@ import android.os.Build
 import android.os.Environment
 import android.os.StatFs
 import com.lin.hippyagent.core.skill.index.SkillIndexManager
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import timber.log.Timber
 import java.io.File
+import java.io.RandomAccessFile
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+
+/** 单个日志文件最多读取的尾部字节数；避免整份大日志 readLines 阻塞 */
+private const val MAX_LOG_TAIL_BYTES = 256 * 1024
+private const val MAX_RECENT_ERRORS = 10
 
 data class DebugInfo(
     val appInfo: Map<String, String>,
@@ -22,8 +29,8 @@ data class DebugInfo(
 
 class DebugInfoCollector(private val context: Context) {
 
-    fun collect(): DebugInfo {
-        return DebugInfo(
+    suspend fun collect(): DebugInfo = withContext(Dispatchers.IO) {
+        DebugInfo(
             appInfo = collectAppInfo(),
             deviceInfo = collectDeviceInfo(),
             runtimeInfo = collectRuntimeInfo(),
@@ -33,7 +40,8 @@ class DebugInfoCollector(private val context: Context) {
         )
     }
 
-    fun toPlainText(info: DebugInfo = collect()): String {
+    suspend fun toPlainText(info: DebugInfo? = null): String = withContext(Dispatchers.IO) {
+        val data = info ?: collect()
         val sb = StringBuilder()
         val fmt = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault())
         sb.appendLine("=== Hippy Debug Info ===")
@@ -41,31 +49,31 @@ class DebugInfoCollector(private val context: Context) {
         sb.appendLine()
 
         sb.appendLine("[App Info]")
-        info.appInfo.forEach { (k, v) -> sb.appendLine("  $k: $v") }
+        data.appInfo.forEach { (k, v) -> sb.appendLine("  $k: $v") }
         sb.appendLine()
 
         sb.appendLine("[Device]")
-        info.deviceInfo.forEach { (k, v) -> sb.appendLine("  $k: $v") }
+        data.deviceInfo.forEach { (k, v) -> sb.appendLine("  $k: $v") }
         sb.appendLine()
 
         sb.appendLine("[Runtime]")
-        info.runtimeInfo.forEach { (k, v) -> sb.appendLine("  $k: $v") }
+        data.runtimeInfo.forEach { (k, v) -> sb.appendLine("  $k: $v") }
         sb.appendLine()
 
         sb.appendLine("[Storage]")
-        info.storageInfo.forEach { (k, v) -> sb.appendLine("  $k: $v") }
+        data.storageInfo.forEach { (k, v) -> sb.appendLine("  $k: $v") }
         sb.appendLine()
 
         sb.appendLine("[Data]")
-        info.dataInfo.forEach { (k, v) -> sb.appendLine("  $k: $v") }
+        data.dataInfo.forEach { (k, v) -> sb.appendLine("  $k: $v") }
         sb.appendLine()
 
-        if (info.recentErrors.isNotEmpty()) {
+        if (data.recentErrors.isNotEmpty()) {
             sb.appendLine("[Recent Errors]")
-            info.recentErrors.forEach { sb.appendLine("  $it") }
+            data.recentErrors.forEach { sb.appendLine("  $it") }
         }
 
-        return sb.toString()
+        sb.toString()
     }
 
     private fun collectAppInfo(): Map<String, String> {
@@ -145,23 +153,7 @@ class DebugInfoCollector(private val context: Context) {
     }
 
     private fun collectRecentErrors(): List<String> {
-        val errors = mutableListOf<String>()
-        val logDir = File(context.filesDir, "logs")
-        if (!logDir.exists()) return errors
-        logDir.listFiles()?.filter { it.name.endsWith(".log") }
-            ?.sortedByDescending { it.lastModified() }
-            ?.firstOrNull()
-            ?.let { file ->
-                try {
-                    file.readLines()
-                        .filter { "ERROR" in it || "CRITICAL" in it || "Exception" in it }
-                        .takeLast(10)
-                        .forEach { errors.add(it.take(200)) }
-                } catch (e: Exception) {
-                    Timber.d(e, "DebugInfoCollector: read log file failed: ${file.name}")
-                }
-            }
-        return errors
+        return readRecentErrors(File(context.filesDir, "logs"))
     }
 
     private fun calculateDirSize(dir: File): Long {
@@ -169,6 +161,45 @@ class DebugInfoCollector(private val context: Context) {
         var size = 0L
         dir.walkTopDown().forEach { f -> if (f.isFile) size += f.length() }
         return size
+    }
+}
+
+/**
+ * 从日志目录取最近修改的 .log，只读尾部 [maxTailBytes] 字节并筛出错误行。
+ * 抽成顶层函数便于单测；调用方需在 IO 线程执行。
+ */
+internal fun readRecentErrors(
+    logDir: File,
+    maxTailBytes: Int = MAX_LOG_TAIL_BYTES,
+    limit: Int = MAX_RECENT_ERRORS
+): List<String> {
+    if (!logDir.exists()) return emptyList()
+    val file = logDir.listFiles()
+        ?.filter { it.name.endsWith(".log") }
+        ?.maxByOrNull { it.lastModified() }
+        ?: return emptyList()
+    return try {
+        readTailLines(file, maxTailBytes)
+            .filter { "ERROR" in it || "CRITICAL" in it || "Exception" in it }
+            .takeLast(limit)
+            .map { it.take(200) }
+    } catch (e: Exception) {
+        Timber.d(e, "DebugInfoCollector: read log file failed: ${file.name}")
+        emptyList()
+    }
+}
+
+/** 只读取文件尾部 [maxBytes]，避免大日志整份载入内存 */
+internal fun readTailLines(file: File, maxBytes: Int): List<String> {
+    val length = file.length()
+    if (length <= maxBytes) return file.readLines()
+    RandomAccessFile(file, "r").use { raf ->
+        raf.seek(length - maxBytes)
+        // 丢弃被截断的首行
+        raf.readLine()
+        val bytes = ByteArray((length - raf.filePointer).toInt())
+        raf.readFully(bytes)
+        return String(bytes, Charsets.UTF_8).lineSequence().toList()
     }
 }
 
