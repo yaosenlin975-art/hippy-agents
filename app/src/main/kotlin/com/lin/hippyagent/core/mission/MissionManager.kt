@@ -38,7 +38,8 @@ class MissionManager(
     ): Result<MissionState> = withContext(Dispatchers.IO) {
         runCatching {
             val taskId = System.currentTimeMillis().toString()
-            val workspaceDir = File(context.filesDir, "workspace/$agentId").absolutePath
+            // 与 WorkspaceManager 口径一致：<filesDir>/workspaces/<agentId>
+            val workspaceDir = File(context.filesDir, "workspaces/$agentId").absolutePath
             
             val config = MissionConfig(
                 taskId = taskId,
