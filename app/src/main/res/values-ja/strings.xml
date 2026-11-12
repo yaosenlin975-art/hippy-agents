@@ -2059,16 +2059,11 @@
     <string name="store_load_more">さらに読み込む</string>
     <string name="store_by_author">by %1$s</string>
     <string name="store_stars_label">%1$s stars</string>
-    <string name="ondevice_models_section">オンデバイスモデル（ローカル推論・ネットワーク不要）</string>
-    <string name="ondevice_models_desc">オンデバイスモデルはローカルで動作しオフラインでも使えますが、クラウドより能力は低くなります</string>
     <string name="ondevice_download">ダウンロード</string>
     <string name="ondevice_load">読み込む</string>
     <string name="ondevice_unload">アンロード</string>
     <string name="ondevice_delete">削除</string>
     <string name="ondevice_loaded">読み込み済み</string>
-    <string name="ondevice_downloaded">ダウンロード済み</string>
-    <string name="ondevice_not_downloaded">未ダウンロード</string>
-    <string name="ondevice_add_custom_model">カスタムモデルをダウンロード（HF URL）</string>
     <string name="ondevice_routing_section">オンデバイスルーティング設定</string>
     <string name="ondevice_routing_enable">オンデバイスルーティングを有効化（B2）</string>
     <string name="ondevice_routing_enable_desc">簡単なタスクは自動でオンデバイス、複雑なタスクはクラウドへ</string>

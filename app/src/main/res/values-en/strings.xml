@@ -2089,16 +2089,11 @@
     <string name="notification_severity_high">High</string>
     <string name="notification_severity_medium">Medium</string>
     <string name="cron_create_with_nl">Create with natural language</string>
-    <string name="ondevice_models_section">On-device Models (local inference, no network needed)</string>
-    <string name="ondevice_models_desc">On-device models run locally and work offline, but are less capable than cloud models</string>
     <string name="ondevice_download">Download</string>
     <string name="ondevice_load">Load</string>
     <string name="ondevice_unload">Unload</string>
     <string name="ondevice_delete">Delete</string>
     <string name="ondevice_loaded">Loaded</string>
-    <string name="ondevice_downloaded">Downloaded</string>
-    <string name="ondevice_not_downloaded">Not downloaded</string>
-    <string name="ondevice_add_custom_model">Download custom model (HF URL)</string>
     <string name="ondevice_routing_section">On-device Routing</string>
     <string name="ondevice_routing_enable">Enable on-device routing (B2)</string>
     <string name="ondevice_routing_enable_desc">Simple tasks go on-device automatically; complex tasks go to the cloud</string>

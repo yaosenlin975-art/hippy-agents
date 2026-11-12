@@ -2059,16 +2059,11 @@
     <string name="store_load_more">더 불러오기</string>
     <string name="store_by_author">by %1$s</string>
     <string name="store_stars_label">%1$s stars</string>
-    <string name="ondevice_models_section">온디바이스 모델(로컬 추론, 네트워크 불필요)</string>
-    <string name="ondevice_models_desc">온디바이스 모델은 로컬에서 실행되어 오프라인에서도 사용할 수 있지만 클라우드보다 성능이 낮습니다</string>
     <string name="ondevice_download">다운로드</string>
     <string name="ondevice_load">불러오기</string>
     <string name="ondevice_unload">언로드</string>
     <string name="ondevice_delete">삭제</string>
     <string name="ondevice_loaded">불러옴</string>
-    <string name="ondevice_downloaded">다운로드됨</string>
-    <string name="ondevice_not_downloaded">다운로드 안 됨</string>
-    <string name="ondevice_add_custom_model">사용자 지정 모델 다운로드(HF URL)</string>
     <string name="ondevice_routing_section">온디바이스 라우팅 설정</string>
     <string name="ondevice_routing_enable">온디바이스 라우팅 활성화(B2)</string>
     <string name="ondevice_routing_enable_desc">간단한 작업은 자동으로 온디바이스, 복잡한 작업은 클라우드로</string>

@@ -329,6 +329,7 @@
 ### 端侧模型管理界面（已废弃）
 
 - **已废弃**（2026-05-26）：端侧管理 UI（OnDeviceModelScreen/OnDeviceModelViewModel）已移除。端侧推理引擎（OnDeviceModelManager/OnDeviceModelStore）保留，继续为 STT 转写和 LiteRT-LM ModelClient 提供支持。端侧模型通过 LiteRT-LM 引擎加载，支持 HuggingFace 镜像下载、断点续传、虚拟 Provider 注册、后端选择（Auto/CPU/GPU/NPU）、自动卸载等能力。模型目录见 `assets/ondevice_models.json`
+- **补充废弃**（2026-11-12）：ModelProviderScreen 中的端侧模型分区（已下载端侧模型列表 + 「下载自定义模型（HF URL）」按钮）一并移除——该按钮自始为空实现（点击无反应），与「端侧管理 UI 已废弃」口径冲突；同时删除仅服务于该入口的死代码 `core/ondevice/HuggingFaceSearchApi.kt`。ModelProviderScreen 仍保留端侧路由配置区（B1/B2），已下载端侧模型的路由选择在路由配置区完成
 
 ### API Key 管理界面
 
@@ -2452,6 +2453,7 @@
 ### 端侧模型 Huggingface 浏览
 
 - **已废弃**（2026-05-26）：随端侧模型管理 UI 一并移除
+- **代码已删除**（2026-11-12）：`core/ondevice/HuggingFaceSearchApi.kt` 随之清理（全仓无调用方）；HuggingFace 下载能力仍由 `HuggingFaceMirror` + `OnDeviceModelManager` 保留
 - **功能描述**：在端侧模型管理界面添加 Huggingface 模型浏览 Tab，支持在线搜索和浏览 Huggingface 上的端侧模型
 - **交互逻辑**
   1. OnDeviceModelScreen 添加 TabRow，包含"模型管理"和"Huggingface | 模型管理"两个 Tab
