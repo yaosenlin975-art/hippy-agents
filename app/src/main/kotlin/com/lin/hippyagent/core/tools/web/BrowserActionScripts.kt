@@ -84,20 +84,17 @@ object BrowserActionScripts {
     })('%s', %d)
     """.trimIndent()
 
-    /** 等待元素出现（轮询） */
-    val WAIT_ELEMENT: String get() = """
-    (function(selector, timeoutMs) {
-        return new Promise(function(resolve) {
-            var start = Date.now();
-            var check = function() {
-                var el = document.querySelector(selector);
-                if (el) { resolve(JSON.stringify({ found: true })); return; }
-                if (Date.now() - start > timeoutMs) { resolve(JSON.stringify({ found: false })); return; }
-                setTimeout(check, 100);
-            };
-            check();
-        });
-    })('%s', %d)
+    /**
+     * 元素是否存在（同步返回 JSON）。
+     *
+     * 注意：evaluateJavascript 不会等待 Promise，所以这里必须返回同步结果，
+     * 轮询交给 Kotlin 侧（BrowserAutomationTool.waitForCondition）。
+     */
+    val ELEMENT_EXISTS: String get() = """
+    (function(selector) {
+        var el = document.querySelector(selector);
+        return JSON.stringify({ success: !!el });
+    })('%s')
     """.trimIndent()
 
     /** 获取所有可交互元素的列表 */

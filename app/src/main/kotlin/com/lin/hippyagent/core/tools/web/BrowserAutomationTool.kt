@@ -227,22 +227,13 @@ class BrowserAutomationTool(
 
     /** 截图 */
     private suspend fun handleScreenshot(callId: String): ToolResult {
-        val bitmap = webViewController.screenshot()
-        if (bitmap == null) {
-            return ToolResult(callId, false, error = "Screenshot failed")
-        }
-        // 保存到缓存目录（用 context.getExternalCacheDir 兼容 Android 11+）
-        val cacheDir = java.io.File(
-            android.os.Environment.getExternalStoragePublicDirectory(
-                android.os.Environment.DIRECTORY_PICTURES
-            ), "HippyAgent/browser_screenshots"
-        ).also { it.mkdirs() }
-        cacheDir.mkdirs()
-        val file = java.io.File(cacheDir, "screenshot_${System.currentTimeMillis()}.png")
-        file.outputStream().use { out ->
-            bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 90, out)
-        }
-        return ToolResult(callId, true, output = "Screenshot saved", media = listOf(file.absolutePath))
+        val path = webViewController.saveScreenshot()
+            ?: return ToolResult(
+                callId,
+                false,
+                error = "Screenshot failed: WebView 未返回画面或写入缓存目录失败"
+            )
+        return ToolResult(callId, true, output = "Screenshot saved: $path", media = listOf(path))
     }
 
     /** 滚动 */
@@ -300,11 +291,12 @@ class BrowserAutomationTool(
         val timeoutStr = getOptionalArgument(args, "timeout", "5000") ?: "5000"
         val timeout = timeoutStr.toIntOrNull() ?: 5000
 
-        val script = BrowserActionScripts.WAIT_ELEMENT.format(escapeJs(selector), timeout)
-        val raw = webViewController.evaluateJs(script)
-        val result = parseActionResult(raw)
+        val script = BrowserActionScripts.ELEMENT_EXISTS.format(escapeJs(selector))
+        val found = waitForCondition(timeout.toLong()) {
+            parseActionResult(webViewController.evaluateJs(script)).success
+        }
 
-        return if (result.success) {
+        return if (found) {
             ToolResult(callId, true, output = "Element found: $selector")
         } else {
             ToolResult(callId, false, error = "Element not found within ${timeout}ms: $selector")
@@ -348,4 +340,24 @@ class BrowserAutomationTool(
             ActionResult(false, error = "Parse error: ${e.message}")
         }
     }
+}
+
+/**
+ * 轮询等待条件成立，超时返回 false。
+ *
+ * WebView.evaluateJavascript 不等待 Promise，所以「等待元素」只能在 Kotlin 侧轮询；
+ * 抽成独立函数便于用虚拟时间单测。
+ */
+internal suspend fun waitForCondition(
+    timeoutMs: Long,
+    intervalMs: Long = 100L,
+    check: suspend () -> Boolean
+): Boolean {
+    if (timeoutMs <= 0L) return false
+    return kotlinx.coroutines.withTimeoutOrNull(timeoutMs) {
+        while (!check()) {
+            delay(intervalMs)
+        }
+        true
+    } ?: false
 }
