@@ -56,7 +56,6 @@ fun MainScreen(
     coroutineScope: CoroutineScope,
     pagerState: PagerState,
     sessionsViewModel: ConversationListViewModel,
-    lastActiveAgentId: String?,
     currentAgentId: String?,
     onCurrentAgentIdChanged: (String?) -> Unit,
     onNavigateToChat: (String, String) -> Unit,

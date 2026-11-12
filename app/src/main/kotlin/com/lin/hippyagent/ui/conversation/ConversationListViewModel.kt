@@ -194,6 +194,13 @@ class ConversationListViewModel(
                         currentAgent = currentAgent
                     )
                 }
+                // 单一状态源回写：冷启动/兜底选择也同步到 AgentSelectionHolder，
+                // 保证导航层与列表层读的是同一个值
+                if (currentAgentId != null &&
+                    com.lin.hippyagent.core.agent.AgentSelectionHolder.currentAgentId.value != currentAgentId
+                ) {
+                    com.lin.hippyagent.core.agent.AgentSelectionHolder.setCurrentAgent(currentAgentId)
+                }
 
                 sessionStore.getAllSessions()
                     .onSuccess { allSessions ->

@@ -41,7 +41,9 @@ fun AppNavigation(
 ) {
     val navController = rememberNavController()
 
-    var lastActiveAgentId by remember { mutableStateOf<String?>(null) }
+    // 全局唯一的 Agent 选中状态源：AgentSelectionHolder（StateFlow），本文件只读消费
+    val selectedAgentId by com.lin.hippyagent.core.agent.AgentSelectionHolder.currentAgentId
+        .collectAsStateWithLifecycle()
 
     LaunchedEffect(deepLinkSessionId) {
         deepLinkSessionId?.let { sessionId ->
@@ -156,10 +158,6 @@ fun AppNavigation(
         }
     }
 
-    // TODO(W29/P2): currentAgentId 与 lastActiveAgentId 语义重叠，控制流分散。
-    //  建议统一用 AgentSelectionHolder 单例 + StateFlow 收集，避免双状态源同步问题。
-    var currentAgentId by remember { mutableStateOf<String?>(null) }
-
     Box(modifier = modifier) {
         NavHost(
             navController = navController,
@@ -170,22 +168,15 @@ fun AppNavigation(
                 val mainPagerState = rememberPagerState(initialPage = 0) { 5 }
                 val sessionsUiState by sessionsViewModel.uiState.collectAsStateWithLifecycle()
 
-                LaunchedEffect(lastActiveAgentId) {
-                    lastActiveAgentId?.let { agentId ->
-                        if (sessionsUiState.currentAgentId != agentId) {
-                            sessionsViewModel.switchAgent(agentId)
-                        }
-                    }
-                }
-
                 MainScreen(
                     navController = navController,
                     coroutineScope = coroutineScope,
                     pagerState = mainPagerState,
                     sessionsViewModel = sessionsViewModel,
-                    lastActiveAgentId = lastActiveAgentId,
-                    currentAgentId = currentAgentId,
-                    onCurrentAgentIdChanged = { currentAgentId = it },
+                    currentAgentId = selectedAgentId,
+                    onCurrentAgentIdChanged = {
+                        com.lin.hippyagent.core.agent.AgentSelectionHolder.setCurrentAgent(it)
+                    },
                     onNavigateToChat = { sessionId, agentId ->
                         navController.navigate(Screen.Chat.createRoute(sessionId, agentId))
                     },
@@ -199,7 +190,7 @@ fun AppNavigation(
                         navController.navigate(Screen.CreateAgent.route)
                     },
                     onNavigateToAgentConfig = { agentId ->
-                        currentAgentId = agentId
+                        com.lin.hippyagent.core.agent.AgentSelectionHolder.setCurrentAgent(agentId)
                         coroutineScope.launch { mainPagerState.animateScrollToPage(4) }
                     },
                     showCreateGroupDialog = showCreateGroupDialog,
@@ -241,7 +232,7 @@ fun AppNavigation(
                         agentId = agentId,
                         onBackClick = {
                             groupChatVm.cleanupEmptySession()
-                            lastActiveAgentId = agentId
+                            com.lin.hippyagent.core.agent.AgentSelectionHolder.setCurrentAgent(agentId)
                             navController.popBackStack()
                         },
                         onNavigateToAgentConfig = {
@@ -272,7 +263,7 @@ fun AppNavigation(
                         agentId = agentId,
                         onBackClick = {
                             chatVm.cleanupEmptySession()
-                            lastActiveAgentId = agentId
+                            com.lin.hippyagent.core.agent.AgentSelectionHolder.setCurrentAgent(agentId)
                             navController.popBackStack()
                         },
                         onNavigateToAgentConfig = { configAgentId ->
@@ -280,7 +271,6 @@ fun AppNavigation(
                                 navController.navigate(Screen.GroupSettings.createRoute(sessionId))
                             } else {
                                 com.lin.hippyagent.core.agent.AgentSelectionHolder.setCurrentAgent(configAgentId)
-                                lastActiveAgentId = configAgentId
                                 navController.navigate(Screen.Sessions.route) {
                                     popUpTo(Screen.Sessions.route) { inclusive = true }
                                 }
