@@ -146,10 +146,10 @@ class ScreenObserver(private val controller: AccessibilityController) {
                 val rowStride = planes[0].rowStride
                 val rowPadding = rowStride - pixelStride * width
 
-                // 使用 RGB_565 替代 ARGB_8888，内存减半（不支持透明度，但截图不需要）
+                // ImageReader 为 RGBA_8888，Bitmap 配置必须与之对齐，否则 copyPixelsFromBuffer 通道错位
                 val bitmap = Bitmap.createBitmap(
                     width + rowPadding / pixelStride, height,
-                    Bitmap.Config.RGB_565
+                    Bitmap.Config.ARGB_8888
                 )
                 bitmap.copyPixelsFromBuffer(buffer)
 

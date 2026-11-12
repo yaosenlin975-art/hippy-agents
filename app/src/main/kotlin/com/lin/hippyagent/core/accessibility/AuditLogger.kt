@@ -3,6 +3,10 @@ package com.lin.hippyagent.core.accessibility
 import android.content.Context
 import android.util.Log
 import com.lin.hippyagent.core.security.RiskLevel
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -33,6 +37,7 @@ class AuditLogger(private val context: Context) {
 
     private val json = Json { encodeDefaults = true; prettyPrint = false }
     private val logDir by lazy { File(context.filesDir, LOG_DIR).also { it.mkdirs() } }
+    private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     fun log(
         tool: String,
@@ -45,10 +50,10 @@ class AuditLogger(private val context: Context) {
         packageName: String? = null
     ) {
         val entry = AuditEntry(
-            tool = tool,
-            action = action,
-            target = target,
-            value = value,
+            tool = AuditLogSanitizer.sanitize(tool) ?: tool,
+            action = AuditLogSanitizer.sanitize(action) ?: action,
+            target = AuditLogSanitizer.sanitize(target),
+            value = AuditLogSanitizer.sanitize(value),
             riskLevel = riskLevel.name,
             approvalResult = approved?.let { if (it) "APPROVED" else "DENIED" },
             executionResult = if (success) "SUCCESS" else "FAILED",
@@ -56,7 +61,7 @@ class AuditLogger(private val context: Context) {
         )
 
         Log.d(TAG, json.encodeToString(entry))
-        persistEntry(entry)
+        ioScope.launch { persistEntry(entry) }
     }
 
     private fun persistEntry(entry: AuditEntry) {
