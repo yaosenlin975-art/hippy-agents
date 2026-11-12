@@ -44,7 +44,10 @@ fun DataStorageScreen(
 ) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
-    val info = remember { mutableStateOf(getStorageInfo(ctx, storageManager)) }
+    val info = remember { mutableStateOf(StorageInfo(0, 0, 0, 0f, "0B", "0B", "0B", "0B", false)) }
+    LaunchedEffect(Unit) {
+        info.value = withContext(Dispatchers.IO) { getStorageInfo(ctx, storageManager) }
+    }
     val isSafEnabled = remember { mutableStateOf(storageManager.isSafEnabled()) }
     val isMigrating = remember { mutableStateOf(false) }
     var showDisableDialog by remember { mutableStateOf(false) }
@@ -68,9 +71,10 @@ fun DataStorageScreen(
                 try { linuxManager.initialize() } catch (e: Exception) {
                     Timber.w(e, "DataStorage: linuxManager.initialize() failed after mount")
                 }
+                val refreshedInfo = withContext(Dispatchers.IO) { getStorageInfo(ctx, storageManager) }
                 withContext(Dispatchers.Main) {
                     isMigrating.value = false
-                    info.value = getStorageInfo(ctx, storageManager)
+                    info.value = refreshedInfo
                     result.onSuccess { count ->
                         Toast.makeText(ctx, ctx.getString(R.string.storage_mount_complete, count), Toast.LENGTH_LONG).show()
                     }.onFailure { e ->
@@ -168,9 +172,10 @@ fun DataStorageScreen(
                                             try { linuxManager.initialize() } catch (e: Exception) {
                     Timber.w(e, "DataStorage: linuxManager.initialize() failed after mount")
                 }
+                                            val refreshed = withContext(Dispatchers.IO) { getStorageInfo(ctx, storageManager) }
                                             withContext(Dispatchers.Main) {
                                                 isMigrating.value = false
-                                                info.value = getStorageInfo(ctx, storageManager)
+                                                info.value = refreshed
                                                 result.onSuccess { count ->
                                                     Toast.makeText(ctx, ctx.getString(R.string.storage_mount_complete, count), Toast.LENGTH_LONG).show()
                                                 }.onFailure { e ->
@@ -266,7 +271,10 @@ fun DataStorageScreen(
                         storageManager.setSafUri(null)
                         isSafEnabled.value = false
                         showDisableDialog = false
-                        info.value = getStorageInfo(ctx, storageManager)
+                        scope.launch {
+                            val refreshed = withContext(Dispatchers.IO) { getStorageInfo(ctx, storageManager) }
+                            info.value = refreshed
+                        }
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
                 ) { Text(stringResource(R.string.storage_confirm_disable)) }
