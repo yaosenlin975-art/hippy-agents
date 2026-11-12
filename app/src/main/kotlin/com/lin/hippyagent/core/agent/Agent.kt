@@ -49,6 +49,7 @@ import com.lin.hippyagent.core.security.SecuritySpanReporter
 import com.lin.hippyagent.core.security.injection.InjectionDetector
 import com.lin.hippyagent.core.security.output.OutputValidator
 import com.lin.hippyagent.core.security.pii.PiiMasker
+import com.lin.hippyagent.core.security.provenance.ProvenanceTracker
 import com.lin.hippyagent.core.tools.ToolCall
 import com.lin.hippyagent.core.tools.ToolContext
 import com.lin.hippyagent.core.tools.ToolParameter
@@ -310,6 +311,9 @@ class Agent(
     )
     internal val summaryMerger = IterativeSummaryMerger()
 
+    /** 反应式压缩恢复的重入保护：压缩调用自身再触发溢出时直接放弃，避免递归压缩 */
+    internal val contextOverflowRecoveryInFlight = java.util.concurrent.atomic.AtomicBoolean(false)
+
     internal val SUMMARY_PREFIX = """
         |[以下是对话历史的压缩摘要，由系统自动生成]
         |摘要中描述的任务可能尚未完成，请根据摘要中的上下文继续工作。
@@ -450,6 +454,7 @@ ${com.lin.hippyagent.core.context.CompactionSummaryFormat.TEMPLATE}"""
         }
         // 清理互斥锁缓存
         sessionContexts.remove(sessionId)
+        ProvenanceTracker.remove(sessionId)
     }
 
     fun clearPendingPermission(sessionId: String) {

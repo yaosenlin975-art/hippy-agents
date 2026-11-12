@@ -1,11 +1,14 @@
 package com.lin.hippyagent.core.agent
 
 import com.lin.hippyagent.core.agent.session.SessionMessage
+import com.lin.hippyagent.core.context.ContextCompactionStuckException
+import com.lin.hippyagent.core.context.ContextOverflowRecovery
 import com.lin.hippyagent.core.memory.compaction.IterativeSummaryMerger
 import com.lin.hippyagent.core.model.AuthProfileManager
 import com.lin.hippyagent.core.model.FailoverAction
 import com.lin.hippyagent.core.model.FailoverEngine
 import com.lin.hippyagent.core.model.FailoverError
+import com.lin.hippyagent.core.model.FailoverReason
 import com.lin.hippyagent.core.model.LlmRateLimitException
 import com.lin.hippyagent.core.model.ModelCallRequest
 import com.lin.hippyagent.core.model.ModelCallResponse
@@ -294,6 +297,7 @@ internal suspend fun Agent.callLlmWithRetryAndRateLimit(request: ModelCallReques
 internal suspend fun Agent.executeWithFailover(request: ModelCallRequest, client: ModelClient = modelClient): ModelCallResponse {
         var currentRequest = request
         var retryCount = 0
+        var lastFailure: Throwable? = null
         val maxRetries = profile.running.llmRetryMaxRetries
 
         while (retryCount <= maxRetries) {
@@ -312,7 +316,25 @@ internal suspend fun Agent.executeWithFailover(request: ModelCallRequest, client
                 when (decision.action) {
                     FailoverAction.GIVE_UP -> throw failoverError
                     FailoverAction.SURFACE_TO_USER -> throw failoverError
-                    FailoverAction.COMPRESS_CONTEXT -> throw failoverError
+                    FailoverAction.COMPRESS_CONTEXT -> {
+                        // 反应式恢复：压缩 → 重建消息 → 有限次重试；压缩后仍超预算走机械截断/ stuck
+                        val recovered = try {
+                            recoverFromContextOverflow(currentRequest, client)
+                        } catch (e: LlmRateLimitException) {
+                            throw e
+                        } catch (e: ContextCompactionStuckException) {
+                            throw e
+                        } catch (e: Exception) {
+                            Timber.w(e, "Reactive context compaction failed")
+                            lastFailure = e
+                            null
+                        }
+                        if (recovered != null) {
+                            failoverEngine?.resetRetryCount()
+                            return recovered
+                        }
+                        retryCount++
+                    }
                     FailoverAction.ROTATE_PROFILE -> {
                         if (decision.retryDelayMs > 0) delay(decision.retryDelayMs)
                         // Profile 轮换由 ModelClient 层面处理（通过 AuthProfileManager 的 cooldown）
@@ -358,7 +380,61 @@ internal suspend fun Agent.executeWithFailover(request: ModelCallRequest, client
             }
         }
 
-        throw FailoverError("达到最大重试次数", com.lin.hippyagent.core.model.FailoverReason.UNKNOWN)
+        throw lastFailure ?: FailoverError("达到最大重试次数", com.lin.hippyagent.core.model.FailoverReason.UNKNOWN)
+    }
+
+/**
+     * 上下文溢出的反应式恢复：按 RunningConfig 的阈值与次数上限，压缩后重新估算并重试。
+     *
+     * 压缩走 [buildPrompt] 的既有链路（含配对保护与摘要持久化）；压缩 LLM 失败时
+     * [performLlmCompaction] 内部已退化到规则摘要，外层再兜一层机械截断。
+     * 重入时直接放弃，避免压缩调用自身再溢出导致递归。
+     */
+internal suspend fun Agent.recoverFromContextOverflow(
+        request: ModelCallRequest,
+        client: ModelClient = modelClient
+    ): ModelCallResponse {
+        val sessionId = currentSessionId()
+            ?: throw FailoverError("上下文过长但无当前会话，无法压缩", FailoverReason.CONTEXT_TOO_LONG)
+        if (!contextOverflowRecoveryInFlight.compareAndSet(false, true)) {
+            throw FailoverError("压缩恢复已在执行中，跳过重入", FailoverReason.CONTEXT_TOO_LONG)
+        }
+        try {
+            val running = profile.running
+            val compactConfig = running.lightContextConfig.contextCompactConfig
+            val modelWindow = resolveModelContextWindow() ?: running.maxInputLength
+            val budgetTokens = (modelWindow * compactConfig.compactThresholdRatio).toInt()
+
+            val recovery = ContextOverflowRecovery(
+                maxAttempts = compactConfig.compactionRetryMaxAttempts,
+                stuckStrikes = compactConfig.compactionStuckStrikes,
+                backoffBaseMs = (running.llmRetryBackoffBase * 1000).toLong(),
+                backoffCapMs = (running.llmRetryBackoffCap * 1000).toLong(),
+                estimateTokens = { contextManager.estimateModelMessages(it) },
+                compact = {
+                    if (!contextManager.useCompression) null else buildPrompt(sessionId).messages
+                },
+                truncate = { messages, budget ->
+                    contextManager.shrinkModelMessagesToBudget(messages, budget)
+                }
+            )
+
+            return recovery.recover(
+                messages = request.messages,
+                budgetTokens = budgetTokens,
+                maxTokens = modelWindow,
+                isContextOverflow = { error ->
+                    failoverEngine?.classifyError(error)?.reason == FailoverReason.CONTEXT_TOO_LONG
+                },
+                call = { newMessages ->
+                    rateLimiter.acquireAndExecute {
+                        client.chatCompletion(request.copy(messages = newMessages))
+                    }
+                }
+            )
+        } finally {
+            contextOverflowRecoveryInFlight.set(false)
+        }
     }
 
 internal val AUTO_CONTINUE_MAX_EXTRA = 2

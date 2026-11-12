@@ -6,6 +6,8 @@ import com.lin.hippyagent.core.agent.config.RunningConfig
 import com.lin.hippyagent.core.agent.config.ToolResultPruningConfig
 import com.lin.hippyagent.core.agent.session.MessageRole
 import com.lin.hippyagent.core.agent.session.SessionMessage
+import com.lin.hippyagent.core.model.ContentBlock
+import com.lin.hippyagent.core.model.ModelMessage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import timber.log.Timber
@@ -223,6 +225,61 @@ class ContextManager(
         val start = text.length - length
         val safeStart = if (Character.isLowSurrogate(text[start])) start + 1 else start
         return text.substring(safeStart)
+    }
+
+    /**
+     * 估算已组装好的模型消息 token 数（用于压缩后的预算守卫）。
+     */
+    fun estimateModelMessages(messages: List<ModelMessage>): Int {
+        return messages.sumOf { msg ->
+            var tokens = tokenEstimator.count(msg.content) + 4
+            msg.toolCalls?.forEach { tc ->
+                tokens += tokenEstimator.count(tc.function.name) +
+                    tokenEstimator.count(tc.function.arguments) + 10
+            }
+            // 图片按固定量粗估，避免 base64 体积被当成文本 token
+            tokens += msg.contentBlocks
+                ?.count { it is ContentBlock.ImageUrl }
+                ?.times(MECHANICAL_IMAGE_TOKEN_ESTIMATE) ?: 0
+            tokens
+        }
+    }
+
+    /**
+     * 机械截断兜底：压缩不可用或压缩后仍超预算时使用，保证不把超预算的原文原样发出去。
+     *
+     * 顺序：先截断超长 tool 结果 → 再从旧到新丢弃非 system 消息（system 与最后一条始终保留）。
+     * 丢弃 assistant tool_use 时一并丢弃其后续 tool 结果，避免破坏配对。
+     * 若只剩 system + 最后一条仍超预算，返回该最小集合，由调用方判定 stuck。
+     */
+    fun shrinkModelMessagesToBudget(
+        messages: List<ModelMessage>,
+        budgetTokens: Int
+    ): List<ModelMessage> {
+        if (messages.isEmpty() || estimateModelMessages(messages) <= budgetTokens) return messages
+
+        val trimmed = messages.map { msg ->
+            if (msg.role == "tool" && msg.content.length > MECHANICAL_TOOL_MAX_CHARS) {
+                msg.copy(content = headAndTailTruncate(msg.content, MECHANICAL_TOOL_MAX_CHARS))
+            } else {
+                msg
+            }
+        }
+        if (estimateModelMessages(trimmed) <= budgetTokens) return trimmed
+
+        val working = trimmed.toMutableList()
+        while (working.size > 1 && estimateModelMessages(working) > budgetTokens) {
+            val last = working.last()
+            val dropIndex = working.indexOfFirst { it.role != "system" && it !== last }
+            if (dropIndex < 0) break
+            val dropped = working.removeAt(dropIndex)
+            if (dropped.role == "assistant" && !dropped.toolCalls.isNullOrEmpty()) {
+                while (dropIndex < working.size && working[dropIndex].role == "tool") {
+                    working.removeAt(dropIndex)
+                }
+            }
+        }
+        return working
     }
 
     /**
@@ -460,6 +517,12 @@ ${CompactionSummaryFormat.TEMPLATE}"""
     }
 
     companion object {
+        /** 机械截断兜底时单条 tool 结果保留的最大字符数（head+tail） */
+        private const val MECHANICAL_TOOL_MAX_CHARS = 2000
+
+        /** 图片 token 粗估，与主流视觉模型单图开销同量级 */
+        private const val MECHANICAL_IMAGE_TOKEN_ESTIMATE = 1024
+
         /** 平均每条消息的 token 粗估，用于把消息数阈值折算到 token 预算上 */
         private const val TOKENS_PER_MESSAGE_ESTIMATE = 512
 

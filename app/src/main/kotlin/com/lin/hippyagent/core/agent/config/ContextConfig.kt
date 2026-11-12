@@ -36,6 +36,14 @@ data class ContextCompactConfig(
 
     @SerialName("compaction_fallback_reserve_ratio")
     val compactionFallbackReserveRatio: Float = 0.6f,
+
+    /** 反应式压缩恢复的最大尝试次数（收到 CONTEXT_TOO_LONG 后压缩并重试的次数上限） */
+    @SerialName("compaction_retry_max_attempts")
+    val compactionRetryMaxAttempts: Int = 3,
+
+    /** 压缩后仍超预算的连续次数达到该值即判定 stuck，停止继续压缩 */
+    @SerialName("compaction_stuck_strikes")
+    val compactionStuckStrikes: Int = 2,
 )
 
 @Serializable
