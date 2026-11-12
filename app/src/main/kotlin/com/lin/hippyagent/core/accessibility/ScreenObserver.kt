@@ -123,53 +123,56 @@ class ScreenObserver(private val controller: AccessibilityController) {
                 return null
             }
 
-            var image: Image? = null
             val imageReader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 2)
             val handler = Handler(Looper.getMainLooper())
+            var virtualDisplay: VirtualDisplay? = null
+            var image: Image? = null
 
-            val virtualDisplay = service.getSystemService(DisplayManager::class.java)
-                .createVirtualDisplay(
-                    "ScreenCapture",
-                    width, height, metrics.densityDpi,
-                    imageReader.surface,
-                    DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
-                    null, handler
-                )
+            try {
+                virtualDisplay = service.getSystemService(DisplayManager::class.java)
+                    .createVirtualDisplay(
+                        "ScreenCapture",
+                        width, height, metrics.densityDpi,
+                        imageReader.surface,
+                        DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
+                        null, handler
+                    )
 
-            kotlinx.coroutines.delay(500)
+                kotlinx.coroutines.delay(500)
 
-            image = imageReader.acquireLatestImage()
-            val bytes = image?.let { img ->
-                val planes = img.planes
-                val buffer = planes[0].buffer
-                val pixelStride = planes[0].pixelStride
-                val rowStride = planes[0].rowStride
-                val rowPadding = rowStride - pixelStride * width
+                image = imageReader.acquireLatestImage()
+                image?.let { img ->
+                    val planes = img.planes
+                    val buffer = planes[0].buffer
+                    val pixelStride = planes[0].pixelStride
+                    val rowStride = planes[0].rowStride
+                    val rowPadding = rowStride - pixelStride * width
 
-                // ImageReader 为 RGBA_8888，Bitmap 配置必须与之对齐，否则 copyPixelsFromBuffer 通道错位
-                val bitmap = Bitmap.createBitmap(
-                    width + rowPadding / pixelStride, height,
-                    Bitmap.Config.ARGB_8888
-                )
-                bitmap.copyPixelsFromBuffer(buffer)
+                    // ImageReader 为 RGBA_8888，Bitmap 配置必须与之对齐，否则 copyPixelsFromBuffer 通道错位
+                    val bitmap = Bitmap.createBitmap(
+                        width + rowPadding / pixelStride, height,
+                        Bitmap.Config.ARGB_8888
+                    )
+                    bitmap.copyPixelsFromBuffer(buffer)
 
-                val stream = streamPool.acquire()
-                val compressed: ByteArray
-                try {
-                    bitmap.compress(Bitmap.CompressFormat.JPEG, 70, stream)
-                    compressed = stream.toByteArray()
-                } finally {
-                    streamPool.release(stream)
-                    bitmap.recycle()
+                    val stream = streamPool.acquire()
+                    val compressed: ByteArray
+                    try {
+                        bitmap.compress(Bitmap.CompressFormat.JPEG, 70, stream)
+                        compressed = stream.toByteArray()
+                    } finally {
+                        streamPool.release(stream)
+                        bitmap.recycle()
+                    }
+                    compressed
                 }
-                compressed
+            } finally {
+                // 取帧为空/抛异常（acquireLatestImage、Bitmap 创建、compress）时同样回收，
+                // 否则 ImageReader 与 VirtualDisplay 会话累积，最终截图报 too many readers / 黑屏。
+                image?.close()
+                virtualDisplay?.release()
+                imageReader.close()
             }
-
-            virtualDisplay.release()
-            imageReader.close()
-            image?.close()
-
-            bytes
         } catch (e: Exception) {
             Log.e(TAG, "captureViaMediaProjection failed", e)
             null
