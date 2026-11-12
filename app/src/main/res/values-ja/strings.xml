@@ -186,6 +186,7 @@
     <string name="chat_deny">拒否</string>
     <string name="chat_deny_always">今後許可しない</string>
     <string name="chat_approve_always">常に許可</string>
+    <string name="chat_approve_always_scope">このプレフィックスを常に許可：%1$s</string>
     <string name="chat_approve_once">一度だけ許可</string>
     <string name="chat_execute_plan">プランを実行</string>
     <string name="chat_no_active_plan">アクティブなプランなし</string>

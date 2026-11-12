@@ -186,6 +186,7 @@
     <string name="chat_deny">거부</string>
     <string name="chat_deny_always">다시 허용하지 않음</string>
     <string name="chat_approve_always">항상 허용</string>
+    <string name="chat_approve_always_scope">이 접두사를 항상 허용: %1$s</string>
     <string name="chat_approve_once">한 번 허용</string>
     <string name="chat_execute_plan">계획 실행</string>
     <string name="chat_no_active_plan">활성 계획 없음</string>
