@@ -147,7 +147,13 @@ class CronJobManagerSnapshotTest {
     fun recordExecution_capsHistoryAt500() = runTest {
         manager.createJob(job("j1"))
         repeat(510) { i -> manager.recordExecution(execution("j1", startedAt = i.toLong())) }
-        assertEquals(500, manager.getExecutions(limit = 1000).size)
+
+        val kept = manager.getExecutions(limit = 1000)
+        assertEquals(500, kept.size)
+        // 裁剪的是最旧的 10 条（startedAt 0..9），保留 10..509——
+        // 该断言同时保证走的是 removeAt(0) 而不是误删最新一条。
+        assertEquals(10L, kept.minOf { it.startedAt })
+        assertEquals(509L, kept.maxOf { it.startedAt })
     }
 
     @Test

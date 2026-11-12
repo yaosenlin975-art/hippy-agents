@@ -140,7 +140,9 @@ class CronJobManager(
         executions.add(execution)
         // Keep last 500 executions in memory
         if (executions.size > 500) {
-            executions.removeFirst()
+            // 不用 removeFirst(): 那是 Java 21 SequencedCollection 的 default 方法,
+            // Android 仅 API 35+ 提供; minSdk 26 运行时会 NoSuchMethodError.
+            executions.removeAt(0)
         }
         persistExecution(execution)
         executionsSnapshot = executions.toList()
