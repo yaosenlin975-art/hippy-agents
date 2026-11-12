@@ -113,4 +113,56 @@ class RoutingModelRouterTest {
         assertFalse(decision.usedLightModel)
         assertFalse(decision.reasons.any { it.contains("B2 端侧路由") })
     }
+
+    @Test
+    fun `hasTools 时对无工具能力的模型记录原因`() {
+        val decision = ModelRouter().selectModel(
+            "你好",
+            config.copy(lightModel = "text-embedding-3"),
+            hasTools = true
+        )
+
+        assertEquals("text-embedding-3", decision.selectedModel)
+        assertTrue(decision.reasons.any { it.contains("未声明工具能力") })
+    }
+
+    @Test
+    fun `hasMultimodal 时对无视觉能力的模型记录原因`() {
+        val decision = ModelRouter().selectModel("你好", config, hasMultimodal = true)
+
+        assertTrue(decision.reasons.any { it.contains("未声明视觉能力") })
+    }
+
+    @Test
+    fun `端侧模型缺少工具能力时降级云端 light`() = runTest {
+        val manager = mockk<OnDeviceModelManager>(relaxed = true)
+        every { manager.getEngineState("whisper-large") } returns EngineState.LOADED
+
+        val decision = ModelRouter(onDeviceModelManager = manager)
+            .selectModelWithOnDevice(
+                "你好",
+                config.copy(onDeviceModel = "whisper-large"),
+                hasTools = true
+            )
+
+        assertEquals("lite", decision.selectedModel)
+        assertTrue(decision.usedFallback)
+        assertTrue(decision.reasons.any { it.contains("未声明工具能力") })
+    }
+
+    @Test
+    fun `端侧模型具备工具能力时继续走端侧`() = runTest {
+        val manager = mockk<OnDeviceModelManager>(relaxed = true)
+        every { manager.getEngineState("gemma") } returns EngineState.LOADED
+
+        val decision = ModelRouter(onDeviceModelManager = manager)
+            .selectModelWithOnDevice(
+                "你好",
+                config.copy(onDeviceModel = "gemma"),
+                hasTools = true
+            )
+
+        assertEquals("gemma", decision.selectedModel)
+        assertFalse(decision.usedFallback)
+    }
 }

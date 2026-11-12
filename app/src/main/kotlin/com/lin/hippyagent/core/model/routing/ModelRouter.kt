@@ -49,7 +49,9 @@ class ModelRouter(
     private val classifier: RuleClassifier = RuleClassifier(),
     private val providerRegistry: ProviderRegistry? = null,
     private val llmTaskRouter: LlmTaskRouter? = null,
-    private val onDeviceModelManager: com.lin.hippyagent.core.ondevice.OnDeviceModelManager? = null
+    private val onDeviceModelManager: com.lin.hippyagent.core.ondevice.OnDeviceModelManager? = null,
+    private val capabilityDetector: com.lin.hippyagent.core.model.CapabilityDetector =
+        com.lin.hippyagent.core.model.CapabilityDetector()
 ) {
 
     /**
@@ -65,7 +67,8 @@ class ModelRouter(
         config: RoutingConfig,
         toolCallCount: Int = 0,
         historyTokenEstimate: Int = 0,
-        hasMultimodal: Boolean = false
+        hasMultimodal: Boolean = false,
+        hasTools: Boolean = false
     ): RoutingDecision {
         val complexity = MessageComplexityExtractor.extract(message, toolCallCount, historyTokenEstimate, hasMultimodal)
 
@@ -123,6 +126,14 @@ class ModelRouter(
         if (usedFallback) {
             reasons.add("使用 fallback 模型: $selectedModel")
         }
+        // 能力探测接入：仅补充可观测原因，不改变既有选中结果
+        val capabilities = capabilityDetector.detect(selectedModel)
+        if (hasTools && !capabilities.tools) {
+            reasons.add("模型 $selectedModel 未声明工具能力")
+        }
+        if (hasMultimodal && !capabilities.vision) {
+            reasons.add("模型 $selectedModel 未声明视觉能力")
+        }
 
         return RoutingDecision(
             selectedModel = selectedModel,
@@ -157,12 +168,12 @@ class ModelRouter(
     ): RoutingDecision {
         // enabled=false：关闭智能路由（含端侧），统一回落到 selectModel 的强制 heavy 分支。
         if (!config.enabled) {
-            return selectModel(message, config, toolCallCount, historyTokenEstimate, hasMultimodal)
+            return selectModel(message, config, toolCallCount, historyTokenEstimate, hasMultimodal, hasTools)
         }
 
         // 若未配置端侧模型，降级到原有 selectModel
         if (config.onDeviceModel == null) {
-            return selectModel(message, config, toolCallCount, historyTokenEstimate, hasMultimodal)
+            return selectModel(message, config, toolCallCount, historyTokenEstimate, hasMultimodal, hasTools)
         }
 
         val complexity = MessageComplexityExtractor.extract(message, toolCallCount, historyTokenEstimate, hasMultimodal)
@@ -185,7 +196,9 @@ class ModelRouter(
         return when (target) {
             RouteTarget.ONDEVICE -> {
                 val onDeviceId = requireNotNull(config.onDeviceModel)
-                if (isOnDeviceModelReady(onDeviceId)) {
+                val onDeviceCapabilities = capabilityDetector.detect(onDeviceId)
+                val lacksRequiredTools = hasTools && !onDeviceCapabilities.tools
+                if (isOnDeviceModelReady(onDeviceId) && !lacksRequiredTools) {
                     RoutingDecision(
                         selectedModel = onDeviceId,
                         usedLightModel = true,
@@ -194,23 +207,28 @@ class ModelRouter(
                         usedFallback = false
                     )
                 } else {
-                    // 端侧不可用，降级到云端 light
+                    // 端侧不可用或缺少工具能力，降级到云端 light
+                    val downgradeReason = if (lacksRequiredTools) {
+                        "端侧模型 $onDeviceId 未声明工具能力"
+                    } else {
+                        routeDecision.reason
+                    }
                     RoutingDecision(
                         selectedModel = config.lightModel,
                         usedLightModel = true,
                         score = routeDecision.confidence,
-                        reasons = listOf("B2 端侧不可用，降级云端 light: ${routeDecision.reason}"),
+                        reasons = listOf("B2 端侧不可用，降级云端 light: $downgradeReason"),
                         usedFallback = true
                     )
                 }
             }
             RouteTarget.CLOUD -> {
                 // 云端内部再走 light/heavy 路由（复用原有逻辑）
-                selectModel(message, config, toolCallCount, historyTokenEstimate, hasMultimodal)
+                selectModel(message, config, toolCallCount, historyTokenEstimate, hasMultimodal, hasTools)
             }
             RouteTarget.UNCERTAIN -> {
                 // 不会到这里（已在上面处理）
-                selectModel(message, config, toolCallCount, historyTokenEstimate, hasMultimodal)
+                selectModel(message, config, toolCallCount, historyTokenEstimate, hasMultimodal, hasTools)
             }
         }
     }
