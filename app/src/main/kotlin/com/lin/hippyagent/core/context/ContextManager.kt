@@ -27,7 +27,7 @@ import java.security.MessageDigest
 class ContextManager(
     private val runningConfig: RunningConfig = RunningConfig(),
     private val toolResultCacheDir: String? = null,
-    private val compactionTriggers: List<CompactionTrigger> = emptyList()
+    private val compactionTriggers: List<CompactionTrigger> = defaultTriggers(runningConfig)
 ) {
     private val tokenEstimator = TokenEstimator(runningConfig.lightContextConfig.tokenCountEstimateDivisor)
     private val compactConfig = runningConfig.lightContextConfig.contextCompactConfig
@@ -38,7 +38,10 @@ class ContextManager(
     val useCompression: Boolean get() = contextBackend != "none" && contextBackend != "off"
 
     init {
-        Timber.d("ContextManager: backend=$contextBackend, compression=$useCompression")
+        Timber.d(
+            "ContextManager: backend=$contextBackend, compression=$useCompression, " +
+                "triggers=${compactionTriggers.joinToString(",") { it.name }}"
+        )
     }
 
     /**
@@ -444,6 +447,51 @@ $messageText
         val estimatedTokens = messageCount * avgTokensPerMessage
         val threshold = (effectiveMax * compactConfig.compactThresholdRatio).toInt()
         return estimatedTokens > threshold
+    }
+
+    companion object {
+        /** 平均每条消息的 token 粗估，用于把消息数阈值折算到 token 预算上 */
+        private const val TOKENS_PER_MESSAGE_ESTIMATE = 512
+
+        /** 平均每轮对话的 token 粗估（约 4 条消息），用于把轮次阈值折算到 token 预算上 */
+        private const val TOKENS_PER_DIALOG_TURN_ESTIMATE = 4096
+
+        /**
+         * 默认触发器链：阈值从 [RunningConfig] 的 token 预算派生，避免沿用实现里写死的绝对值。
+         *
+         * 对齐口径（budget = maxInputLength，默认 131072；ratio = compactThresholdRatio，默认 0.8）：
+         * - TokenCountTrigger：budget * ratio（默认 104857）。与 [checkContext] 现有 token 门限同点，
+         *   不会提前触发；固定开销（system + summary）在原有门限里被扣减，因此该触发器只会更晚生效。
+         * - ContextRatioTrigger：ratio。[CompactionContext.maxTokens] 取 effective 窗口，
+         *   模型 profile 给出的窗口更小时按 profile 提前触发（以 profile 为准）。
+         * - MessageCountTrigger：max(40, budget * ratio / 512)，默认预算下 204 条。
+         *   小窗口配置保底 40，与实现原默认值一致。
+         * - DialogTurnPreservationTrigger：max(12, budget * ratio / 4096)，默认预算下 25 轮。
+         *   小窗口配置保底 [ConversationMemoryPolicy.HARD_KEEP_RECENT_DIALOG_TURNS]。
+         *
+         * 阈值刻意随预算缩放：默认 131072 预算下若沿用 8000 阈值，会在上下文占用 6% 时就压缩。
+         */
+        fun defaultTriggers(runningConfig: RunningConfig): List<CompactionTrigger> {
+            val budget = runningConfig.maxInputLength.coerceAtLeast(1)
+            val ratio = runningConfig.lightContextConfig.contextCompactConfig.compactThresholdRatio
+            val budgetAtThreshold = (budget * ratio).toInt()
+            return listOf(
+                TokenCountTrigger(budgetAtThreshold),
+                MessageCountTrigger(
+                    maxOf(
+                        MessageCountTrigger.DEFAULT_THRESHOLD,
+                        budgetAtThreshold / TOKENS_PER_MESSAGE_ESTIMATE
+                    )
+                ),
+                ContextRatioTrigger(ratio),
+                DialogTurnPreservationTrigger(
+                    maxOf(
+                        ConversationMemoryPolicy.HARD_KEEP_RECENT_DIALOG_TURNS,
+                        budgetAtThreshold / TOKENS_PER_DIALOG_TURN_ESTIMATE
+                    )
+                )
+            )
+        }
     }
 }
 
