@@ -269,10 +269,16 @@ class StorageManager(
         val safRoot = getSafUri()?.let { DocumentFile.fromTreeUri(context, it) }
             ?: return Result.failure(IllegalStateException("SAF URI not set"))
 
-        val backupDir = File(context.filesDir, "backup_${System.currentTimeMillis()}")
+        val backupName = "backup_${System.currentTimeMillis()}"
         val copawDir = context.filesDir
         if (copawDir.exists()) {
-            copawDir.copyRecursively(backupDir, overwrite = true)
+            // 备份先写到 filesDir 之外，再移入 filesDir，避免把 filesDir 复制进自己的子目录造成无限递归
+            val stagingDir = File(context.cacheDir, backupName)
+            check(copawDir.copyRecursively(stagingDir, overwrite = true)) {
+                "Failed to back up ${copawDir.path}"
+            }
+            val backupDir = File(copawDir, backupName)
+            moveDirectory(stagingDir, backupDir)
             Timber.d("Backed up hippydata to ${backupDir.name} before SAF sync")
         }
 
@@ -323,7 +329,8 @@ class StorageManager(
     }
 
     fun restoreFromLatestBackup(): Result<Int> = runCatching {
-        val backupDirs = context.filesDir.listFiles()
+        val copawDir = context.filesDir
+        val backupDirs = copawDir.listFiles()
             ?.filter { it.isDirectory && it.name.startsWith("backup_") }
             ?.sortedByDescending { it.lastModified() }
         if (backupDirs.isNullOrEmpty()) {
@@ -331,12 +338,46 @@ class StorageManager(
         }
 
         val latest = backupDirs.first()
-        val copawDir = context.filesDir
-        copawDir.deleteRecursively()
-        latest.copyRecursively(copawDir, overwrite = true)
-        latest.deleteRecursively()
+        // 备份源必须是 filesDir 的直接子目录，且不能是 filesDir 自身；
+        // 否则清理目标时会把备份源一起删掉（Kotlin copyRecursively 对不存在的源直接返回成功）。
+        require(latest.parentFile?.canonicalPath == copawDir.canonicalPath) {
+            "Unsafe backup source: ${latest.path}"
+        }
+
+        // 先把备份源搬到 filesDir 之外的临时目录，再清理目标，避免同归于尽
+        val stagingDir = File(context.cacheDir, "restore_${latest.name}_${System.currentTimeMillis()}")
+        moveDirectory(latest, stagingDir)
+
+        try {
+            copawDir.listFiles()?.forEach { it.deleteRecursively() }
+            check(stagingDir.copyRecursively(copawDir, overwrite = true)) {
+                "Failed to copy backup back to ${copawDir.path}"
+            }
+            stagingDir.deleteRecursively()
+        } catch (t: Throwable) {
+            // 恢复失败：把备份源放回原位，至少保住用户数据
+            runCatching {
+                val restoredBackup = File(copawDir, latest.name)
+                if (!restoredBackup.exists()) moveDirectory(stagingDir, restoredBackup)
+            }
+            throw t
+        }
         Timber.i("Restored hippydata from backup: ${latest.name}")
         copawDir.walkTopDown().count { it.isFile }
+    }
+
+    /**
+     * 移动目录（跨文件系统时退化为复制后删除）
+     */
+    private fun moveDirectory(source: File, target: File) {
+        target.parentFile?.mkdirs()
+        if (source.renameTo(target)) return
+        check(source.copyRecursively(target, overwrite = true)) {
+            "Failed to move ${source.path} to ${target.path}"
+        }
+        check(source.deleteRecursively()) {
+            "Failed to delete ${source.path} after copying"
+        }
     }
 
     // ===== 工具方法 =====
