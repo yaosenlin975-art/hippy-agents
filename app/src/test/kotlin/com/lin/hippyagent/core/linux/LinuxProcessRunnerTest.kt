@@ -26,7 +26,7 @@ class LinuxProcessRunnerTest {
 
     /** 持续输出、永不自行退出的命令 */
     private fun endlessOutputCommand(): List<String> = if (isWindows) {
-        listOf("powershell", "-NoProfile", "-Command", "while (`$true) { 'y' * 100 }")
+        listOf("powershell", "-NoProfile", "-Command", "while (\$true) { 'y' * 100 }")
     } else {
         listOf("sh", "-c", "while true; do echo yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy; done")
     }

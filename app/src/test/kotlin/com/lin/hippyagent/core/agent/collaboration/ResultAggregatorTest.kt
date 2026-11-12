@@ -2,28 +2,52 @@ package com.lin.hippyagent.core.agent.collaboration
 
 import com.lin.hippyagent.core.agent.Agent
 import com.lin.hippyagent.core.agent.AgentFactory
+import com.lin.hippyagent.core.agent.processMessage
 import com.lin.hippyagent.core.agent.session.LocalSessionStore
 import com.lin.hippyagent.core.agent.session.MessageRole
-import io.mockk.coAnswers
 import io.mockk.coEvery
-import io.mockk.firstArg
 import io.mockk.mockk
+import io.mockk.mockkStatic
+import io.mockk.unmockkStatic
 import kotlinx.coroutines.test.runTest
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Test
 
 /**
  * ResultAggregator 结果聚合测试：验证聚合结果包含各智能体的实际回复内容，
  * 而不是被丢弃为 "OK"（WS-26 缺陷回归覆盖）。
+ *
+ * 注意：`Agent.processMessage` 在当前 main 是 [com.lin.hippyagent.core.agent.AgentMessageLoopKt]
+ * 里的顶层扩展函数（suspend），不是 Agent 的成员方法，因此这里对文件级类做静态
+ * mock，并通过答案作用域的 args 取回 sessionId。
  */
 class ResultAggregatorTest {
+
+    /** 承载 Agent.processMessage 扩展函数的文件级 JVM 类名 */
+    private val messageLoopFileClass = "com.lin.hippyagent.core.agent.AgentMessageLoopKt"
+
+    @Before
+    fun setUp() {
+        mockkStatic(messageLoopFileClass)
+    }
+
+    @After
+    fun tearDown() {
+        unmockkStatic(messageLoopFileClass)
+    }
 
     private fun aggregator(
         sessionStore: LocalSessionStore = LocalSessionStore(),
         agentFactory: AgentFactory = mockk<AgentFactory>()
     ) = ResultAggregator(agentFactory, sessionStore)
+
+    /** 从 processMessage 的调用参数里取 sessionId（args[0] 是扩展接收者 Agent） */
+    private fun sessionIdOf(args: List<Any?>): String =
+        args.filterIsInstance<String>().first()
 
     @Test
     fun aggregateResults_includesActualAgentReplies() = runTest {
@@ -36,11 +60,11 @@ class ResultAggregatorTest {
         coEvery { agentFactory.getAgent("agent-1") } returns agent1
         coEvery { agentFactory.getAgent("agent-2") } returns agent2
         coEvery { agent1.processMessage(any(), any(), any()) } coAnswers {
-            sessionStore.addMessage(firstArg(), MessageRole.ASSISTANT, "分析报告：数据增长 20%")
+            sessionStore.addMessage(sessionIdOf(args), MessageRole.ASSISTANT, "分析报告：数据增长 20%")
             Result.success(Unit)
         }
         coEvery { agent2.processMessage(any(), any(), any()) } coAnswers {
-            sessionStore.addMessage(firstArg(), MessageRole.ASSISTANT, "生成报告完成：包含图表")
+            sessionStore.addMessage(sessionIdOf(args), MessageRole.ASSISTANT, "生成报告完成：包含图表")
             Result.success(Unit)
         }
 
@@ -63,7 +87,7 @@ class ResultAggregatorTest {
         val agent = mockk<Agent>()
         coEvery { agentFactory.getAgent("agent-1") } returns agent
         coEvery { agent.processMessage(any(), any(), any()) } coAnswers {
-            sessionStore.addMessage(firstArg(), MessageRole.ASSISTANT, "⋞思考过程…⋟\n最终结论：营收翻倍")
+            sessionStore.addMessage(sessionIdOf(args), MessageRole.ASSISTANT, "⋞思考过程…⋟\n最终结论：营收翻倍")
             Result.success(Unit)
         }
 

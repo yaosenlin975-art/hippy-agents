@@ -55,7 +55,7 @@ class ModelClientToolsCacheTest {
                 startGate.await()
                 try {
                     repeat(iterations) {
-                        results.add(weatherTool().toToolsJsonArray())
+                        results.add(listOf(weatherTool()).toToolsJsonArray())
                     }
                 } catch (t: Throwable) {
                     failures.add(t)
@@ -98,7 +98,7 @@ class ModelClientToolsCacheTest {
                 try {
                     repeat(perThread) { i ->
                         val seed = t * perThread + i
-                        results.add(weatherTool(name = "tool_$seed").toToolsJsonArray())
+                        results.add(listOf(weatherTool(name = "tool_$seed")).toToolsJsonArray())
                     }
                 } catch (th: Throwable) {
                     failures.add(th)
@@ -114,6 +114,6 @@ class ModelClientToolsCacheTest {
         assertEquals(threads * perThread, results.size)
         results.forEach { assertValidToolJson(it, null) }
 
-        assertTrue("cache must stay bounded, was ${toolsJsonCache.size}", toolsJsonCache.size <= 64)
+        assertTrue("cache must stay bounded, was ${toolsJsonCache.size()}", toolsJsonCache.size() <= 64)
     }
 }

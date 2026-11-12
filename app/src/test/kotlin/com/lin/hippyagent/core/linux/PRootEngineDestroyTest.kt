@@ -64,17 +64,21 @@ class PRootEngineDestroyTest {
         val engine = PRootEngine(mockk<Context>(relaxed = true), ContainerConfig())
         val tmpDir = Files.createTempDirectory("proot-destroy-test").toFile()
         val pidFile = File(tmpDir, "child.pid")
+        val parentPidFile = File(tmpDir, "parent.pid")
 
-        // 父进程 sh 挂起等待子进程 sleep 60；子进程 PID 写入 pidFile
+        // 父进程 sh 挂起等待子进程 sleep 60；父/子 PID 分别写入 pidFile
+        // （Android/JDK 的 java.lang.Process 在测试编译期没有 pid()，故让 sh 自报 $$）
         val parent = ProcessBuilder(
-            "sh", "-c", "sleep 60 & echo \$! > ${pidFile.absolutePath}; wait"
+            "sh", "-c",
+            "echo \$\$ > ${parentPidFile.absolutePath}; sleep 60 & echo \$! > ${pidFile.absolutePath}; wait"
         ).redirectErrorStream(true).start()
 
         try {
+            val parentPid = awaitPidFile(parentPidFile)
             val childPid = awaitPidFile(pidFile)
             val signaled = mutableListOf<Int>()
 
-            engine.killProcessTree(parent.pid()) { signaled += it }
+            engine.killProcessTree(parentPid) { signaled += it }
 
             assertTrue(
                 "killProcessTree 应收集到子进程 pid=$childPid，实际收集到 $signaled",
