@@ -20,7 +20,7 @@ class WebBrowserActionScriptsTest {
             BrowserActionScripts.GET_VISIBLE_TEXT,
             BrowserActionScripts.GET_HTML,
             BrowserActionScripts.SCROLL,
-            BrowserActionScripts.WAIT_ELEMENT,
+            BrowserActionScripts.ELEMENT_EXISTS,
             BrowserActionScripts.GET_INTERACTABLE_ELEMENTS,
             BrowserActionScripts.GET_STRUCTURED_CONTENT,
             BrowserActionScripts.GET_TITLE
@@ -93,14 +93,16 @@ class WebBrowserActionScriptsTest {
     }
 
     @Test
-    fun `等待元素脚本轮询直到命中或超时`() {
-        val script = BrowserActionScripts.WAIT_ELEMENT
+    fun `元素存在性脚本同步返回且不依赖 Promise`() {
+        val script = BrowserActionScripts.ELEMENT_EXISTS
 
-        assertTrue(script.contains("new Promise"))
-        assertTrue(script.contains("setTimeout(check, 100)"))
-        assertTrue(script.contains("Date.now() - start > timeoutMs"))
-        assertTrue(script.contains("found: true"))
-        assertTrue(script.contains("found: false"))
+        assertEquals(1, placeholders(script, "%s"))
+        assertEquals(0, placeholders(script, "%d"))
+        // evaluateJavascript 不等待 Promise，脚本必须是同步返回
+        assertFalse("不应使用 Promise", script.contains("new Promise"))
+        assertFalse("不应在页面内轮询", script.contains("setTimeout"))
+        assertTrue(script.contains("document.querySelector(selector)"))
+        assertTrue(script.contains("success: !!el"))
     }
 
     @Test
