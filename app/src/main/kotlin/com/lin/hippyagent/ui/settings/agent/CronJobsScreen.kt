@@ -152,7 +152,29 @@ class CronJobsViewModel(
 // Cron 表达式构建器选项
 // ─────────────────────────────────────────────
 
-private data class CronOption(val labelRes: Int, val value: String)
+internal data class CronOption(val labelRes: Int, val value: String) {
+    /** labelRes == 0 表示预设集合里没有的原值，直接显示 value 本体。 */
+    val isCustom: Boolean get() = labelRes == 0
+}
+
+/**
+ * 把既有 5 段 cron 表达式解析成下拉框选项；解析不了的字段保留原值（labelRes = 0），
+ * 避免编辑任务时把用户自定义的表达式静默改写成默认值。
+ * 段数不等于 5 时返回 null，调用方保持当前选择不动。
+ */
+internal fun parseCronSchedule(schedule: String): List<CronOption>? {
+    val parts = schedule.trim().split(Regex("\\s+"))
+    if (parts.size != 5) return null
+    fun pick(value: String, options: List<CronOption>) =
+        options.find { it.value == value } ?: CronOption(0, value)
+    return listOf(
+        pick(parts[0], MINUTE_OPTIONS),
+        pick(parts[1], HOUR_OPTIONS),
+        pick(parts[2], DOM_OPTIONS),
+        pick(parts[3], MONTH_OPTIONS),
+        pick(parts[4], DOW_OPTIONS)
+    )
+}
 
 private val MINUTE_OPTIONS = listOf(
     CronOption(R.string.cron_every_minute, "*"),
@@ -219,7 +241,7 @@ private fun CronDropdown(
         modifier = modifier
     ) {
         OutlinedTextField(
-            value = stringResource(selected.labelRes),
+            value = if (selected.isCustom) selected.value else stringResource(selected.labelRes),
             onValueChange = {},
             readOnly = true,
             label = { Text(label, style = MaterialTheme.typography.labelMedium) },
@@ -283,13 +305,13 @@ fun CronJobsScreen(
             newQuery = editing.query
             selectedSessionId = editing.sessionId
             silentMode = editing.silentMode
-            val parts = editing.schedule.split(" ")
-            if (parts.size >= 5) {
-                selMinute = MINUTE_OPTIONS.find { it.value == parts[0] } ?: MINUTE_OPTIONS[5]
-                selHour = HOUR_OPTIONS.find { it.value == parts[1] } ?: HOUR_OPTIONS[5]
-                selDom = DOM_OPTIONS.find { it.value == parts[2] } ?: DOM_OPTIONS[0]
-                selMonth = MONTH_OPTIONS.find { it.value == parts[3] } ?: MONTH_OPTIONS[0]
-                selDow = DOW_OPTIONS.find { it.value == parts[4] } ?: DOW_OPTIONS[0]
+            val parsed = parseCronSchedule(editing.schedule)
+            if (parsed != null) {
+                selMinute = parsed[0]
+                selHour = parsed[1]
+                selDom = parsed[2]
+                selMonth = parsed[3]
+                selDow = parsed[4]
             }
         } else {
             selectedSessionId = ""
