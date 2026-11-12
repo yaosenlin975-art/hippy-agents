@@ -55,10 +55,20 @@ android {
 
     signingConfigs {
         create("release") {
-            storeFile = file("release-key.jks")
-            storePassword = "Angel6659"
-            keyAlias = "hippy-agent"
-            keyPassword = "Angel6659"
+            // 签名口令不进源码：优先环境变量，其次 local.properties / gradle.properties（两者均已忽略入库）
+            val signingProps = java.util.Properties().apply {
+                listOf(rootProject.file("local.properties"), rootProject.file("gradle.properties"))
+                    .filter { it.exists() }
+                    .forEach { file -> file.inputStream().use { load(it) } }
+            }
+            fun signingValue(envKey: String, propKey: String, fallback: String? = null): String? =
+                System.getenv(envKey) ?: signingProps.getProperty(propKey) ?: fallback
+
+            val storePath = signingValue("HIPPY_RELEASE_STORE_FILE", "RELEASE_STORE_FILE") ?: "app/release-key.jks"
+            storeFile = rootProject.file(storePath)
+            storePassword = signingValue("HIPPY_RELEASE_STORE_PASSWORD", "RELEASE_STORE_PASSWORD")
+            keyAlias = signingValue("HIPPY_RELEASE_KEY_ALIAS", "RELEASE_KEY_ALIAS")
+            keyPassword = signingValue("HIPPY_RELEASE_KEY_PASSWORD", "RELEASE_KEY_PASSWORD")
         }
     }
 
@@ -101,6 +111,43 @@ android {
         jniLibs {
             useLegacyPackaging = true
         }
+    }
+}
+
+/**
+ * Release 打包前置检查：keystore 或口令缺失时给出明确报错，
+ * 而不是在 packageRelease 阶段抛出难以定位的签名异常。
+ */
+gradle.taskGraph.whenReady {
+    val releaseTasks = setOf(
+        "assembleRelease", "bundleRelease", "packageRelease", "signReleaseBundle",
+        "assembleReleaseUnitTest", "minifyReleaseWithR8"
+    )
+    if (allTasks.none { it.name in releaseTasks }) return@whenReady
+
+    val release = android.signingConfigs.getByName("release")
+    val problems = mutableListOf<String>()
+    val keyFile = release.storeFile
+    if (keyFile == null || !keyFile.exists()) {
+        problems += "keystore 不存在：${keyFile?.absolutePath ?: "未配置 storeFile"}"
+    }
+    if (release.storePassword.isNullOrBlank()) problems += "storePassword 未配置"
+    if (release.keyAlias.isNullOrBlank()) problems += "keyAlias 未配置"
+    if (release.keyPassword.isNullOrBlank()) problems += "keyPassword 未配置"
+
+    if (problems.isNotEmpty()) {
+        throw GradleException(
+            buildString {
+                appendLine("Release 签名配置不完整，已中止打包：")
+                problems.forEach { appendLine(" - $it") }
+                appendLine("请在 local.properties、gradle.properties 或环境变量中提供：")
+                appendLine("  RELEASE_STORE_FILE / HIPPY_RELEASE_STORE_FILE（相对仓库根，默认 app/release-key.jks）")
+                appendLine("  RELEASE_STORE_PASSWORD / HIPPY_RELEASE_STORE_PASSWORD")
+                appendLine("  RELEASE_KEY_ALIAS / HIPPY_RELEASE_KEY_ALIAS")
+                appendLine("  RELEASE_KEY_PASSWORD / HIPPY_RELEASE_KEY_PASSWORD")
+                append("keystore 文件本身不入库，需要单独放置。")
+            }
+        )
     }
 }
 
