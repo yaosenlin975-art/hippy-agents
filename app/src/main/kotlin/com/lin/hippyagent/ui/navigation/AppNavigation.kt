@@ -604,7 +604,11 @@ fun AppNavigation(
                 route = Screen.MemoryCompaction.route,
                 arguments = listOf(navArgument("agentId") { type = NavType.StringType })
             ) { backStackEntry ->
+                val agentId = backStackEntry.arguments?.getString("agentId") ?: ""
                 com.lin.hippyagent.ui.settings.MemoryCompactionScreen(
+                    viewModel = org.koin.androidx.compose.koinViewModel(
+                        parameters = { org.koin.core.parameter.parametersOf(agentId) }
+                    ),
                     onBackClick = { navController.popBackStack(Screen.Sessions.route, inclusive = false) }
                 )
             }

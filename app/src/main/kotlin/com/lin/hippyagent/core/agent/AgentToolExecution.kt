@@ -10,6 +10,10 @@ import com.lin.hippyagent.core.model.ToolCallInfo
 import com.lin.hippyagent.core.security.InputGuard
 import com.lin.hippyagent.core.security.RiskLevel
 import com.lin.hippyagent.core.security.SecuritySpanReporter
+import com.lin.hippyagent.core.security.TOOL_POLICY_DENY_ALL
+import com.lin.hippyagent.core.security.ToolSecuritySettingsStore
+import com.lin.hippyagent.core.security.approvalRequired
+import com.lin.hippyagent.core.security.blockingCategory
 import com.lin.hippyagent.core.security.injection.InjectionDetector
 import com.lin.hippyagent.core.security.provenance.GateAction
 import com.lin.hippyagent.core.security.provenance.ProvenanceConfig
@@ -27,6 +31,7 @@ import kotlin.coroutines.coroutineContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.supervisorScope
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -345,6 +350,9 @@ internal suspend fun Agent.executeToolCall(
                 arguments = resolvedArguments
             )
 
+            // 设置页落盘的工具安全/审批配置（ui/settings/ToolApprovalsScreen、ui/settings/general/ToolSecurityScreen）
+            val guardConfig = ToolSecuritySettingsStore.getInstance(context).runtimeConfigFlow.first()
+
             // 出站审批：本轮读过外部内容 → 持久化/外发动作强制二次确认；疑似外泄地址直接拦截
             val provenanceGate = ProvenancePipeline.beforeToolCall(
                 toolName = toolCall.function.name,
@@ -394,6 +402,29 @@ internal suspend fun Agent.executeToolCall(
                 GateAction.ALLOW -> Unit
             }
 
+            // 策略闸门 1：全部拒绝
+            if (guardConfig.security.policy == TOOL_POLICY_DENY_ALL) {
+                Timber.w("Tool policy deny-all blocked: ${toolCall.function.name}")
+                return ToolResult(
+                    callId = toolCall.id,
+                    success = false,
+                    output = "工具安全策略为「全部拒绝」，工具未执行",
+                    error = "DENIED_BY_POLICY: tool_security_policy=deny_all"
+                )
+            }
+
+            // 策略闸门 2：分类访问开关（文件/网络/Shell/短信），未归类工具不受限
+            val blockedCategory = guardConfig.security.blockingCategory(toolCall.function.name)
+            if (blockedCategory != null) {
+                Timber.w("Tool policy blocked by category: ${toolCall.function.name}, category=$blockedCategory")
+                return ToolResult(
+                    callId = toolCall.id,
+                    success = false,
+                    output = "工具安全策略已禁用${blockedCategory.displayName}访问，工具未执行",
+                    error = "DENIED_BY_POLICY: ${blockedCategory.name.lowercase()}_access=off"
+                )
+            }
+
             toolGuardian?.let { guardian ->
                 val workspaceDir = java.io.File(storageManager.getWorkingDir(), "workspaces/${profile.agentId}")
                 val canonicalWorkspace = workspaceDir.canonicalPath
@@ -423,7 +454,18 @@ internal suspend fun Agent.executeToolCall(
                 }
 
                 if (securityCheck.riskLevel >= RiskLevel.HIGH) {
-                    if (approvalManager != null) {
+                    if (approvalManager == null) {
+                        Timber.e("ToolGuardian HIGH+ risk BLOCKED (no approval manager): ${toolCall.function.name}, reason: ${securityCheck.reason}")
+                        return ToolResult(
+                            callId = toolCall.id,
+                            success = false,
+                            output = "安全检查未通过（无审批管理器）: ${securityCheck.reason}",
+                            error = "BLOCKED_NO_APPROVAL_MANAGER: ${securityCheck.reason}"
+                        )
+                    } else if (!guardConfig.approval.approvalRequired(guardConfig.security.policy)) {
+                        // 设置页关闭审批（requireApproval=off 或策略=全部允许）→ 自动放行；出站审批（forceAsk）不受影响
+                        Timber.i("Tool approval disabled by settings (policy=${guardConfig.security.policy}, requireApproval=${guardConfig.approval.requireApproval}), auto-allowed: ${toolCall.function.name}")
+                    } else {
                         val existingRule = approvalManager.checkRule(toolCall.function.name, resolvedArguments)
                         val action = when {
                             existingRule == com.lin.hippyagent.core.security.ApprovalAction.ALLOW_ALWAYS -> com.lin.hippyagent.core.security.ApprovalAction.ALLOW_ALWAYS
@@ -434,7 +476,8 @@ internal suspend fun Agent.executeToolCall(
                                 riskLevel = securityCheck.riskLevel,
                                 findings = securityCheck.findings,
                                 sessionId = sessionId,
-                                agentId = profile.agentId
+                                agentId = profile.agentId,
+                                timeoutSec = guardConfig.approval.approvalTimeoutSec
                             )
                         }
 
@@ -453,14 +496,6 @@ internal suspend fun Agent.executeToolCall(
                                 Timber.i("ToolGuardian approval granted: ${toolCall.function.name}, action: $action")
                             }
                         }
-                    } else {
-                        Timber.e("ToolGuardian HIGH+ risk BLOCKED (no approval manager): ${toolCall.function.name}, reason: ${securityCheck.reason}")
-                        return ToolResult(
-                            callId = toolCall.id,
-                            success = false,
-                            output = "安全检查未通过（无审批管理器）: ${securityCheck.reason}",
-                            error = "BLOCKED_NO_APPROVAL_MANAGER: ${securityCheck.reason}"
-                        )
                     }
                 }
             }

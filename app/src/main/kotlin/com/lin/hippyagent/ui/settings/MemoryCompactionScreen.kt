@@ -9,18 +9,22 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.lin.hippyagent.R
 import com.lin.hippyagent.ui.components.HippyTopBar
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MemoryCompactionScreen(
+    viewModel: MemoryCompactionViewModel,
     onBackClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    var autoCompact by remember { mutableStateOf(true) }
-    var compactThreshold by remember { mutableStateOf("10000") }
-    var keepRecent by remember { mutableStateOf("100") }
+    // 配置经 MemoryCompactionViewModel 落盘到 per-agent RunningConfig，执行侧 AgentLlmExecution/ContextManager 读取同一份
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val autoCompact = uiState.autoCompact
+    val compactThreshold = uiState.compactThresholdChars
+    val keepRecent = uiState.keepRecent
 
     Scaffold(
         topBar = {
@@ -58,7 +62,7 @@ fun MemoryCompactionScreen(
                         Text(stringResource(R.string.memory_auto_compact), style = MaterialTheme.typography.bodyMedium)
                         Text(stringResource(R.string.memory_auto_compact_desc), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                    Switch(checked = autoCompact, onCheckedChange = { autoCompact = it })
+                    Switch(checked = autoCompact, onCheckedChange = { viewModel.setAutoCompact(it) })
                 }
             }
 
@@ -69,7 +73,7 @@ fun MemoryCompactionScreen(
                     Spacer(modifier = Modifier.height(8.dp))
                     OutlinedTextField(
                         value = compactThreshold,
-                        onValueChange = { compactThreshold = it },
+                        onValueChange = { viewModel.setCompactThreshold(it) },
                         modifier = Modifier.fillMaxWidth(),
                         singleLine = true,
                         enabled = autoCompact
@@ -84,7 +88,7 @@ fun MemoryCompactionScreen(
                     Spacer(modifier = Modifier.height(8.dp))
                     OutlinedTextField(
                         value = keepRecent,
-                        onValueChange = { keepRecent = it },
+                        onValueChange = { viewModel.setKeepRecent(it) },
                         modifier = Modifier.fillMaxWidth(),
                         singleLine = true,
                         enabled = autoCompact

@@ -7,12 +7,17 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lin.hippyagent.R
+import com.lin.hippyagent.core.security.DEFAULT_APPROVAL_TIMEOUT_SEC
+import com.lin.hippyagent.core.security.ToolSecuritySettingsStore
 import com.lin.hippyagent.ui.components.HippyTopBar
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -20,9 +25,19 @@ fun ToolApprovalsScreen(
     onBackClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    // 配置经 ToolSecuritySettingsStore 落盘（DataStore），执行侧 AgentToolExecution/ToolApprovalManager 读取同一份
+    val ctx = LocalContext.current
+    val store = remember { ToolSecuritySettingsStore.getInstance(ctx) }
+    val scope = rememberCoroutineScope()
     var requireApproval by remember { mutableStateOf(true) }
-    var approvalTimeout by remember { mutableStateOf("30") }
+    var approvalTimeout by remember { mutableStateOf(DEFAULT_APPROVAL_TIMEOUT_SEC.toString()) }
     val pendingApprovals = remember { mutableStateListOf<String>() }
+
+    LaunchedEffect(store) {
+        val cfg = store.runtimeConfigFlow.first().approval
+        requireApproval = cfg.requireApproval
+        approvalTimeout = cfg.approvalTimeoutSec.toString()
+    }
 
     Scaffold(
         topBar = {
@@ -58,7 +73,10 @@ fun ToolApprovalsScreen(
                         Text(stringResource(R.string.tool_approval_required), style = MaterialTheme.typography.bodyMedium)
                         Text(stringResource(R.string.tool_approval_required_desc), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                    Switch(checked = requireApproval, onCheckedChange = { requireApproval = it })
+                    Switch(checked = requireApproval, onCheckedChange = { v ->
+                        requireApproval = v
+                        scope.launch { store.setRequireApproval(v) }
+                    })
                 }
             }
 
@@ -68,7 +86,11 @@ fun ToolApprovalsScreen(
                     Spacer(modifier = Modifier.height(8.dp))
                     OutlinedTextField(
                         value = approvalTimeout,
-                        onValueChange = { approvalTimeout = it },
+                        onValueChange = { input ->
+                            val digits = input.filter { it.isDigit() }.take(4)
+                            approvalTimeout = digits
+                            digits.toIntOrNull()?.let { sec -> scope.launch { store.setApprovalTimeoutSec(sec) } }
+                        },
                         modifier = Modifier.fillMaxWidth(),
                         singleLine = true,
                         enabled = requireApproval

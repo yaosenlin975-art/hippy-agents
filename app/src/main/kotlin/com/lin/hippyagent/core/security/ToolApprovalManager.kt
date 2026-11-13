@@ -106,7 +106,9 @@ class ToolApprovalManager(
         sessionId: String?,
         agentId: String,
         /** true 时忽略已保存的「始终允许/拒绝」规则，强制问一次（受污染轮次专用）。 */
-        forceAsk: Boolean = false
+        forceAsk: Boolean = false,
+        /** 审批等待超时（秒），超时按 DENY_ONCE 处理；来源：设置页 ToolApprovalsScreen 落盘值 */
+        timeoutSec: Int = DEFAULT_APPROVAL_TIMEOUT_SEC
     ): ApprovalAction {
         if (!forceAsk) {
             val existingRule = checkRule(toolName, arguments)
@@ -136,7 +138,7 @@ class ToolApprovalManager(
             id = requestId,
             stepId = requestId,
             prompt = findingsSummary.ifBlank { "工具 $toolName 需审批" },
-            timeoutSec = 300
+            timeoutSec = timeoutSec.toLong()
         )
         val step = TaskStep(
             id = requestId,
@@ -160,7 +162,8 @@ class ToolApprovalManager(
         taskApprovalService.register(task, node)
 
         return try {
-            withTimeoutOrNull(310_000L) { // 略大于 TaskApprovalService 内部 300s
+            // 略大于 TaskApprovalService 内部 timeoutSec，避免双重超时竞态
+            withTimeoutOrNull((timeoutSec + 10L) * 1000L) {
                 pendingDeferreds[requestId]?.await()
             } ?: ApprovalAction.DENY_ONCE
         } finally {

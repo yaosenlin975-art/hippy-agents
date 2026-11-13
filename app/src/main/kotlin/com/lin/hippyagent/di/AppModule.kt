@@ -59,6 +59,10 @@ val viewModelModule = module {
     }
 
     viewModel { (agentId: String) ->
+        com.lin.hippyagent.ui.settings.MemoryCompactionViewModel(repository = get(), agentId = agentId, agentFactory = get(), application = get())
+    }
+
+    viewModel { (agentId: String) ->
         HeartbeatViewModel(repository = get(), agentId = agentId, heartbeatScheduler = get(), application = get())
     }
 
