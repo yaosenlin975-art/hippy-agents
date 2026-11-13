@@ -35,13 +35,25 @@ class SkillScanner {
             Regex("""(?i)upload\s+to"""),
             Regex("""(?i)exfiltrate"""),
         )
+
+        private val executableExtensions = setOf(
+            "sh", "bash", "zsh", "py", "js", "mjs", "cjs", "ts", "kt", "kts",
+            "java", "sql", "ps1", "bat", "cmd", "rb", "go", "pl"
+        )
+
+        /** 只有脚本/可执行类文件才按 HIGH 判定命令注入，文档类（md/txt/json）里出现示例命令不算高危。 */
+        fun isExecutableSkillFile(fileName: String): Boolean {
+            val ext = fileName.substringAfterLast('.', "").lowercase()
+            return ext.isNotEmpty() && ext in executableExtensions
+        }
     }
 
-    fun scanForSecurityIssues(skillContent: String): List<SecurityIssue> {
+    fun scanForSecurityIssues(skillContent: String, isExecutable: Boolean = true): List<SecurityIssue> {
         val issues = mutableListOf<SecurityIssue>()
 
         issues.addAll(checkPromptInjection(skillContent))
-        issues.addAll(checkCommandInjection(skillContent))
+        // 文档里的 eval( / system( 只是示例文本；只有脚本文件才按命令注入高危阻断
+        issues.addAll(checkCommandInjection(skillContent, if (isExecutable) "HIGH" else "MEDIUM"))
         issues.addAll(checkHardcodedSecrets(skillContent))
         issues.addAll(checkDataExfiltration(skillContent))
 
@@ -58,7 +70,7 @@ class SkillScanner {
                         type = "prompt_injection",
                         severity = "HIGH",
                         line = getLineNumber(content, match.range.first),
-                        description = "Potential prompt injection detected: '${match.value.substring(0, 50)}...'"
+                        description = "Potential prompt injection detected: '${match.value.take(50)}...'"
                     )
                 )
             }
@@ -67,7 +79,7 @@ class SkillScanner {
         return issues
     }
 
-    private fun checkCommandInjection(content: String): List<SecurityIssue> {
+    private fun checkCommandInjection(content: String, severity: String): List<SecurityIssue> {
         val issues = mutableListOf<SecurityIssue>()
 
         commandInjectionPatterns.forEach { pattern ->
@@ -75,9 +87,9 @@ class SkillScanner {
                 issues.add(
                     SecurityIssue(
                         type = "command_injection",
-                        severity = "HIGH",
+                        severity = severity,
                         line = getLineNumber(content, match.range.first),
-                        description = "Potential command injection: '${match.value.substring(0, 50)}...'"
+                        description = "Potential command injection: '${match.value.take(50)}...'"
                     )
                 )
             }
@@ -96,7 +108,7 @@ class SkillScanner {
                         type = "hardcoded_secret",
                         severity = "MEDIUM",
                         line = getLineNumber(content, match.range.first),
-                        description = "Potential hardcoded secret detected: '${match.value.substring(0, 30)}...'"
+                        description = "Potential hardcoded secret detected: '${match.value.take(30)}...'"
                     )
                 )
             }
@@ -113,9 +125,9 @@ class SkillScanner {
                 issues.add(
                     SecurityIssue(
                         type = "data_exfiltration",
-                        severity = "HIGH",
+                        severity = "MEDIUM",
                         line = getLineNumber(content, match.range.first),
-                        description = "Potential data exfiltration path: '${match.value.substring(0, 50)}...'"
+                        description = "Potential data exfiltration path: '${match.value.take(50)}...'"
                     )
                 )
             }

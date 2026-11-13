@@ -49,7 +49,7 @@ class SkillInstaller(
             if (scanResult.hasHighSeverityIssues) {
                 skillDir.deleteRecursively()
                 return@runCatching Result.failure(
-                    SecurityException("安全扫描未通过，安装已阻止:\n${scanResult.summary()}")
+                    SecurityException("安全扫描未通过，本次安装已回滚（目录已删除）:\n${scanResult.summary()}")
                 )
             }
             val skillInfo = indexManager.parseSkillInfo(skillDir)
@@ -157,8 +157,12 @@ class SkillInstaller(
         val allIssues = mutableListOf<SecurityIssue>()
         skillDir.walkTopDown().filter { it.isFile }.forEach { file ->
             val content = runCatching { file.readText() }.getOrNull() ?: return@forEach
-            val issues = skillScanner.scanForSecurityIssues(content)
-            allIssues.addAll(issues.map { it.copy(description = "[${file.relativeTo(skillDir)}] ${it.description}") })
+            val issues = skillScanner.scanForSecurityIssues(content, SkillScanner.isExecutableSkillFile(file.name))
+            allIssues.addAll(
+                issues.map {
+                    it.copy(description = "[${file.relativeTo(skillDir).path}:${it.line}] ${it.type}: ${it.description}")
+                }
+            )
         }
         return SkillScanResult(allIssues)
     }
