@@ -9,6 +9,7 @@ import com.lin.hippyagent.core.tools.ToolParameter
 import com.lin.hippyagent.core.tools.ToolRegistry
 import com.lin.hippyagent.core.tools.ToolResult
 import com.lin.hippyagent.core.tools.ToolOwnership
+import com.lin.hippyagent.core.privilege.runProcessWithTimeout
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
@@ -16,6 +17,8 @@ import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import timber.log.Timber
 import java.io.File
+
+internal fun isValidPluginName(name: String): Boolean = name.matches(Regex("[A-Za-z0-9_-]+"))
 
 @Serializable
 data class PluginManifest(
@@ -57,7 +60,15 @@ class UserPluginTool(
     }
 }
 
-class PluginScriptExecutor(private val context: Context) {
+class PluginScriptExecutor(
+    private val context: Context,
+    private val timeoutMs: Long = DEFAULT_EXECUTION_TIMEOUT_MS,
+    private val processFactory: (scriptFile: File, argsJson: String) -> Process = { scriptFile, argsJson ->
+        ProcessBuilder("node", scriptFile.absolutePath)
+            .apply { environment()["PLUGIN_ARGS"] = argsJson }
+            .start()
+    }
+) {
     suspend fun execute(
         script: String,
         arguments: Map<String, Any>,
@@ -68,28 +79,31 @@ class PluginScriptExecutor(private val context: Context) {
             val scriptFile = File(context.cacheDir, "plugin_${System.currentTimeMillis()}.js")
             scriptFile.writeText(script)
 
-            val process = ProcessBuilder("node", scriptFile.absolutePath)
-                .apply {
-                    environment()["PLUGIN_ARGS"] = argsJson
-                    redirectErrorStream(true)
-                }
-                .start()
-
-            val output = process.inputStream.bufferedReader().readText()
-            process.waitFor()
+            val process = processFactory(scriptFile, argsJson)
+            val result = runProcessWithTimeout(
+                stdout = process.inputStream,
+                stderr = process.errorStream,
+                timeoutMs = timeoutMs,
+                waitForExit = { process.waitFor() },
+                terminate = { process.destroyForcibly() }
+            )
             scriptFile.delete()
 
-            if (process.exitValue() == 0) {
-                ToolResult(
-                    callId = com.lin.hippyagent.core.pool.FastId.next(),
-                    success = true,
-                    output = output.trim()
-                )
-            } else {
-                ToolResult(
+            when {
+                result.timedOut -> ToolResult(
                     callId = com.lin.hippyagent.core.pool.FastId.next(),
                     success = false,
-                    error = output.trim()
+                    error = "Plugin execution timed out after ${timeoutMs}ms (tool=$toolName)"
+                )
+                result.exitCode == 0 -> ToolResult(
+                    callId = com.lin.hippyagent.core.pool.FastId.next(),
+                    success = true,
+                    output = (result.stdout + result.stderr).trim()
+                )
+                else -> ToolResult(
+                    callId = com.lin.hippyagent.core.pool.FastId.next(),
+                    success = false,
+                    error = result.stderr.trim().ifBlank { result.stdout.trim() }
                 )
             }
         }.getOrElse { e ->
@@ -99,6 +113,10 @@ class PluginScriptExecutor(private val context: Context) {
                 error = "Plugin execution error: ${e.message}"
             )
         }
+    }
+
+    companion object {
+        const val DEFAULT_EXECUTION_TIMEOUT_MS: Long = 30_000L
     }
 }
 
@@ -169,15 +187,24 @@ class PluginManager(
     }
 
     fun savePlugin(manifest: PluginManifest) {
-        val file = File(_pluginDir, "${manifest.name}.json")
+        val file = pluginFile(manifest.name)
         file.writeText(json.encodeToString(manifest))
         registerPlugin(manifest)
     }
 
     fun deletePlugin(name: String) {
         unregisterPlugin(name)
-        val file = File(_pluginDir, "$name.json")
+        val file = pluginFile(name)
         if (file.exists()) file.delete()
+    }
+
+    /** 插件名直接参与文件路径，必须限制字符集并确认 canonical 路径仍在插件根下。 */
+    private fun pluginFile(name: String): File {
+        require(isValidPluginName(name)) { "Invalid plugin name: $name" }
+        val file = File(_pluginDir, "$name.json")
+        val root = _pluginDir.canonicalFile
+        require(file.canonicalFile.parentFile == root) { "Plugin path escapes plugin dir: $name" }
+        return file
     }
 
     fun createSamplePlugin(): PluginManifest {
