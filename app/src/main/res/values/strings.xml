@@ -1866,7 +1866,7 @@
     <string name="tool_approval_pending_label">待审批</string>
     <string name="tool_approval_approve">批准</string>
     <!-- ACP usage guide -->
-    <string name="acp_usage_guide_steps">1. 启用 ACP 功能\n2. 点击右下角按钮启动服务器\n3. 外部系统可通过 JSON-RPC 连接本机 IP:%1$s\n4. 发送请求与智能体交互</string>
+    <string name="acp_usage_guide_steps">1. 启用 ACP 功能\n2. 点击右下角按钮启动服务器\n3. 本机客户端可通过 JSON-RPC 连接 127.0.0.1:%1$s\n4. 发送请求与智能体交互</string>
     <!-- Placeholder hints -->
     <string name="placeholder_max_tokens">4096</string>
     <string name="placeholder_context_window">8192</string>

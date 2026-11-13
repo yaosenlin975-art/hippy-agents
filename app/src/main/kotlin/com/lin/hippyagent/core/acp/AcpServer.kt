@@ -40,7 +40,7 @@ data class AcpAgentInfo(
 class AcpServer(
     private val agentsProvider: () -> List<AcpAgentInfo>,
     private val chatHandler: suspend (agentId: String, message: String) -> Result<String>,
-    private val bindAddress: String = LAN_BIND_ADDRESS
+    private val bindAddress: String = LOOPBACK_ADDRESS
 ) {
 
     private val lock = Any()
@@ -197,8 +197,7 @@ class AcpServer(
     }
 
     companion object {
-        /** 默认监听全部网卡，局域网内其他设备的 ACP 客户端才能连入；开关本身即为授权边界。 */
-        const val LAN_BIND_ADDRESS = "0.0.0.0"
+        /** 仅监听本机回环地址：协议无鉴权，客户端为本机工具，不对外暴露。 */
         const val LOOPBACK_ADDRESS = "127.0.0.1"
         private const val PROBE_TIMEOUT_MS = 500
         private const val READ_TIMEOUT_MS = 120_000

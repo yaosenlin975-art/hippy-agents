@@ -1847,7 +1847,7 @@
     <!-- ACP usage guide -->
     <string name="acp_usage_guide_steps">1. Enable ACP
 2. Tap the button to start server
-3. External systems connect via JSON-RPC to this device IP:%1$s
+3. Local clients connect via JSON-RPC to 127.0.0.1:%1$s
 4. Send requests to interact with the agent</string>
     <!-- Placeholder hints -->
     <string name="placeholder_max_tokens">4096</string>
