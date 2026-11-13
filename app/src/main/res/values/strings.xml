@@ -1951,6 +1951,8 @@
     <string name="env_vars_empty_hint">点击右上 + 添加</string>
     <string name="env_var_delete_confirm_title">删除环境变量「%1$s」？</string>
     <string name="env_var_delete_confirm_message">删除后依赖该变量的功能将读取不到此值，且无法恢复。</string>
+    <string name="env_var_value_show">显示值</string>
+    <string name="env_var_value_hide">隐藏值</string>
     <!-- 端侧模型 -->
     <string name="ondevice_no_gguf">该模型没有可用的 GGUF 文件</string>
     <string name="ondevice_download_failed_msg">下载失败: %1$s</string>

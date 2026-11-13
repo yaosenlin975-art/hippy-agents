@@ -19,6 +19,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -54,6 +56,9 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 
 data class EnvVarItem(val key: String, val value: String)
+
+// 固定长度掩码，不随真实值长度变化；所有变量（含 KEY/TOKEN/SECRET/PASSWORD 类）默认遮蔽，经眼睛图标临时显示
+private const val MASKED_ENV_VALUE = "••••••••"
 
 class EnvVarsViewModel(
     private val configStorage: com.lin.hippyagent.core.storage.ConfigStorage
@@ -256,6 +261,8 @@ fun EnvVarsScreen(
                                 }
                             }
                         } else {
+                            var revealed by remember(item.key) { mutableStateOf(false) }
+                            val hasValue = item.value.isNotBlank()
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -269,12 +276,29 @@ fun EnvVarsScreen(
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(item.key, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Medium, style = MaterialTheme.typography.bodyMedium)
                                     Text(
-                                        item.value.ifBlank { stringResource(R.string.envvar_empty_value) },
+                                        when {
+                                            !hasValue -> stringResource(R.string.envvar_empty_value)
+                                            revealed -> item.value
+                                            else -> MASKED_ENV_VALUE
+                                        },
                                         fontFamily = FontFamily.Monospace,
                                         style = MaterialTheme.typography.bodySmall,
-                                        color = if (item.value.isBlank()) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
+                                        color = if (hasValue) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
                                         maxLines = 2
                                     )
+                                }
+                                if (hasValue) {
+                                    IconButton(
+                                        onClick = { revealed = !revealed },
+                                        modifier = Modifier.size(32.dp).semantics(mergeDescendants = true) {}
+                                    ) {
+                                        Icon(
+                                            if (revealed) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                            stringResource(if (revealed) R.string.env_var_value_hide else R.string.env_var_value_show),
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
                                 }
                                 IconButton(
                                     onClick = { pendingDeleteKey = item.key },
