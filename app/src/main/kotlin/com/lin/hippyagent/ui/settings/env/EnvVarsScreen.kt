@@ -19,6 +19,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -28,6 +29,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -106,6 +108,7 @@ fun EnvVarsScreen(
     var newValue by remember { mutableStateOf("") }
     var editingKey by remember { mutableStateOf<String?>(null) }
     var editingValue by remember { mutableStateOf("") }
+    var pendingDeleteKey by remember { mutableStateOf<String?>(null) }
 
     Scaffold(
         topBar = {
@@ -274,7 +277,7 @@ fun EnvVarsScreen(
                                     )
                                 }
                                 IconButton(
-                                    onClick = { viewModel.delete(item.key) },
+                                    onClick = { pendingDeleteKey = item.key },
                                     modifier = Modifier.size(32.dp).semantics(mergeDescendants = true) {}
                                 ) {
                                     Icon(Icons.Default.Delete, stringResource(R.string.delete), tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp))
@@ -285,5 +288,22 @@ fun EnvVarsScreen(
                 }
             }
         }
+    }
+
+    pendingDeleteKey?.let { key ->
+        AlertDialog(
+            onDismissRequest = { pendingDeleteKey = null },
+            title = { Text(stringResource(R.string.env_var_delete_confirm_title, key)) },
+            text = { Text(stringResource(R.string.env_var_delete_confirm_message)) },
+            confirmButton = {
+                TextButton(onClick = {
+                    pendingDeleteKey = null
+                    viewModel.delete(key)
+                }) { Text(stringResource(R.string.delete), color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDeleteKey = null }) { Text(stringResource(R.string.cancel)) }
+            }
+        )
     }
 }

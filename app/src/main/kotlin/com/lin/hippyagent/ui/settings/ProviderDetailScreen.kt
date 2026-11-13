@@ -69,6 +69,7 @@ fun ProviderDetailScreen(
     var editingModel by remember { mutableStateOf<ModelConfig?>(null) }
     var showEditApiKeyDialog by remember { mutableStateOf(false) }
     var showProtocolDialog by remember { mutableStateOf(false) }
+    var pendingDeleteModel by remember { mutableStateOf<ModelConfig?>(null) }
 
     LaunchedEffect(uiState.testResult) {
         uiState.testResult?.let {
@@ -151,7 +152,7 @@ fun ProviderDetailScreen(
                         editingModel = model
                         showModelDialog = true
                     },
-                    onDelete = { viewModel.deleteModel(provider.id, model.id) },
+                    onDelete = { pendingDeleteModel = model },
                     onSetDefault = { viewModel.setDefaultModel(provider.id, model.id) }
                 )
             }
@@ -214,6 +215,23 @@ fun ProviderDetailScreen(
             onConfirm = { newProtocol ->
                 viewModel.updateProvider(provider.copy(protocol = newProtocol))
                 showProtocolDialog = false
+            }
+        )
+    }
+
+    pendingDeleteModel?.let { model ->
+        AlertDialog(
+            onDismissRequest = { pendingDeleteModel = null },
+            title = { Text(stringResource(R.string.provider_delete_model_confirm_title, model.displayName.ifEmpty { model.name })) },
+            text = { Text(stringResource(R.string.provider_delete_model_confirm_message)) },
+            confirmButton = {
+                TextButton(onClick = {
+                    pendingDeleteModel = null
+                    viewModel.deleteModel(provider.id, model.id)
+                }) { Text(stringResource(R.string.delete), color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDeleteModel = null }) { Text(stringResource(R.string.cancel)) }
             }
         )
     }

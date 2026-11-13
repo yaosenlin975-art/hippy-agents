@@ -60,6 +60,7 @@ fun MCPScreen(
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     val context = LocalContext.current
+    var pendingDeleteKey by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(uiState.saveSuccess) {
         if (uiState.saveSuccess) {
@@ -118,7 +119,7 @@ fun MCPScreen(
                         client = client,
                         onToggle = { enabled -> viewModel.toggleClientEnabled(key, enabled) },
                         onEdit = { viewModel.showEditDialog(key) },
-                        onDelete = { viewModel.deleteClient(key) }
+                        onDelete = { pendingDeleteKey = key }
                     )
                 }
 
@@ -170,6 +171,23 @@ fun MCPScreen(
                 onConfirm = { updatedConfig -> viewModel.updateClient(key, updatedConfig) }
             )
         }
+    }
+
+    pendingDeleteKey?.let { key ->
+        AlertDialog(
+            onDismissRequest = { pendingDeleteKey = null },
+            title = { Text(stringResource(R.string.mcp_delete_confirm_title, uiState.mcpConfig.clients[key]?.name ?: key)) },
+            text = { Text(stringResource(R.string.mcp_delete_confirm_message)) },
+            confirmButton = {
+                TextButton(onClick = {
+                    pendingDeleteKey = null
+                    viewModel.deleteClient(key)
+                }) { Text(stringResource(R.string.delete), color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDeleteKey = null }) { Text(stringResource(R.string.cancel)) }
+            }
+        )
     }
 }
 

@@ -74,6 +74,7 @@ fun AcpClientScreen(
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
+    var pendingDeleteServer by remember { mutableStateOf<AcpRemoteServer?>(null) }
 
     LaunchedEffect(uiState.error) {
         uiState.error?.let {
@@ -140,7 +141,7 @@ fun AcpClientScreen(
                         onToggle = { viewModel.toggleServerEnabled(server) },
                         onDiscover = { viewModel.discoverAgents(server) },
                         onEdit = { viewModel.showEditDialog(server) },
-                        onDelete = { viewModel.removeServer(server.id) }
+                        onDelete = { pendingDeleteServer = server }
                     )
                 }
             }
@@ -152,6 +153,23 @@ fun AcpClientScreen(
             initial = uiState.editingServer,
             onConfirm = viewModel::addOrUpdateServer,
             onDismiss = viewModel::dismissDialog
+        )
+    }
+
+    pendingDeleteServer?.let { server ->
+        AlertDialog(
+            onDismissRequest = { pendingDeleteServer = null },
+            title = { Text(stringResource(R.string.acp_delete_server_confirm_title, server.name)) },
+            text = { Text(stringResource(R.string.acp_delete_server_confirm_message)) },
+            confirmButton = {
+                TextButton(onClick = {
+                    pendingDeleteServer = null
+                    viewModel.removeServer(server.id)
+                }) { Text(stringResource(R.string.delete), color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDeleteServer = null }) { Text(stringResource(R.string.cancel)) }
+            }
         )
     }
 }
