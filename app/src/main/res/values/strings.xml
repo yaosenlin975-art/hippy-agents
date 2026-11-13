@@ -1355,6 +1355,10 @@
     <string name="acp_settings">ACP 设置</string>
     <string name="acp_client_management">客户端管理</string>
     <string name="acp_start">启动</string>
+    <string name="acp_stop">停止</string>
+    <string name="acp_change_port">修改端口</string>
+    <string name="acp_port_invalid">端口需在 1024-65535 之间</string>
+    <string name="acp_start_failed">启动失败: %1$s</string>
     <string name="acp_protocol_desc">ACP 允许将智能体暴露为 ACP 服务，通过 JSON-RPC 与其他系统通信。支持与其他 ACP 兼容系统（QwenPaw、Claude Code 等）进行交互</string>
     <string name="acp_server_status">服务器状态</string>
     <string name="acp_running">运行中</string>
@@ -1862,7 +1866,7 @@
     <string name="tool_approval_pending_label">待审批</string>
     <string name="tool_approval_approve">批准</string>
     <!-- ACP usage guide -->
-    <string name="acp_usage_guide_steps">1. 启用 ACP 功能\n2. 点击右下角按钮启动服务器\n3. 外部系统可通过 JSON-RPC 连接 localhost:%1$s\n4. 发送请求与智能体交互</string>
+    <string name="acp_usage_guide_steps">1. 启用 ACP 功能\n2. 点击右下角按钮启动服务器\n3. 外部系统可通过 JSON-RPC 连接本机 IP:%1$s\n4. 发送请求与智能体交互</string>
     <!-- Placeholder hints -->
     <string name="placeholder_max_tokens">4096</string>
     <string name="placeholder_context_window">8192</string>

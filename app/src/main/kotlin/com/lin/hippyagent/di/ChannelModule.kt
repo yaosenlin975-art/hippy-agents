@@ -1,5 +1,8 @@
 package com.lin.hippyagent.di
 
+import com.lin.hippyagent.core.acp.AcpServer
+import com.lin.hippyagent.core.acp.AcpServerConfigStore
+import com.lin.hippyagent.core.acp.LocalAcpAgentRunner
 import com.lin.hippyagent.core.channel.ChannelManager
 import com.lin.hippyagent.core.channel.ChannelHealthService
 import com.lin.hippyagent.core.network.NetworkMonitor
@@ -54,4 +57,22 @@ val channelModule = module {
     }
 
     single { AcpClientStore(context = androidContext()) }
+
+    single { AcpServerConfigStore(context = androidContext()) }
+
+    single {
+        LocalAcpAgentRunner(
+            agentRepository = get(),
+            agentFactory = get(),
+            sessionStore = get()
+        )
+    }
+
+    single {
+        val runner: LocalAcpAgentRunner = get()
+        AcpServer(
+            agentsProvider = { runner.agents() },
+            chatHandler = { agentId, message -> runner.chat(agentId, message) }
+        )
+    }
 }

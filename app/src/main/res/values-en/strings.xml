@@ -1336,6 +1336,10 @@
     <string name="acp_settings">ACP Settings</string>
     <string name="acp_client_management">Client Management</string>
     <string name="acp_start">Start</string>
+    <string name="acp_stop">Stop</string>
+    <string name="acp_change_port">Change Port</string>
+    <string name="acp_port_invalid">Port must be between 1024 and 65535</string>
+    <string name="acp_start_failed">Failed to start: %1$s</string>
     <string name="acp_protocol_desc">ACP allows exposing agents as ACP endpoints, communicating with other systems via JSON-RPC. Supports interaction with other ACP-compatible systems (e.g. QwenPaw, Claude Code).</string>
     <string name="acp_server_status">Server Status</string>
     <string name="acp_running">Running</string>
@@ -1843,7 +1847,7 @@
     <!-- ACP usage guide -->
     <string name="acp_usage_guide_steps">1. Enable ACP
 2. Tap the button to start server
-3. External systems connect via JSON-RPC to localhost:%1$s
+3. External systems connect via JSON-RPC to this device IP:%1$s
 4. Send requests to interact with the agent</string>
     <!-- Placeholder hints -->
     <string name="placeholder_max_tokens">4096</string>

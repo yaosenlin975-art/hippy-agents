@@ -394,10 +394,21 @@ fun AppNavigation(
             composable(
                 route = Screen.ACP.route,
                 arguments = listOf(navArgument("agentId") { type = NavType.StringType })
-            ) { backStackEntry ->
-                val agentId = backStackEntry.arguments?.getString("agentId") ?: ""
+            ) {
+                val appContext = androidx.compose.ui.platform.LocalContext.current.applicationContext as android.app.Application
+                val viewModel: com.lin.hippyagent.ui.settings.acp.ACPViewModel = viewModel(
+                    factory = viewModelFactory {
+                        initializer {
+                            com.lin.hippyagent.ui.settings.acp.ACPViewModel(
+                                server = org.koin.java.KoinJavaComponent.get(com.lin.hippyagent.core.acp.AcpServer::class.java),
+                                configStore = org.koin.java.KoinJavaComponent.get(com.lin.hippyagent.core.acp.AcpServerConfigStore::class.java),
+                                application = appContext
+                            )
+                        }
+                    }
+                )
                 com.lin.hippyagent.ui.settings.acp.ACPScreen(
-                    agentId = agentId,
+                    viewModel = viewModel,
                     onBackClick = { navController.popBackStack(Screen.Sessions.route, inclusive = false) },
                     onNavigateToAcpClient = { navController.navigate(Screen.AcpClient.route) }
                 )
