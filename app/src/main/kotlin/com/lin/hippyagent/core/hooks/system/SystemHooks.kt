@@ -13,6 +13,38 @@ import androidx.core.content.ContextCompat
 import timber.log.Timber
 
 // ============================================================
+// M24/M25：接收器注册 flags 常量表 + 电源广播纯映射
+// ============================================================
+
+/**
+ * 系统广播接收器注册 flags 常量表，按 hook 名取值，全部 RECEIVER_NOT_EXPORTED。
+ * 第三方 App 发送同名广播不再能触发 Agent 回合；系统直发的保护广播
+ * （ACTION_POWER_*、ACTION_BOOT_COMPLETED 等）不受 NOT_EXPORTED 影响，仍可接收。
+ */
+internal val SYSTEM_RECEIVER_FLAGS: Map<String, Int> = mapOf(
+    "sms" to Context.RECEIVER_NOT_EXPORTED,
+    "call" to Context.RECEIVER_NOT_EXPORTED,
+    "notification" to Context.RECEIVER_NOT_EXPORTED,
+    "battery" to Context.RECEIVER_NOT_EXPORTED,
+    "screen" to Context.RECEIVER_NOT_EXPORTED,
+    "app_install" to Context.RECEIVER_NOT_EXPORTED
+)
+
+/**
+ * 电源广播 action → 系统事件纯映射；未知 action 返回 null（不触发回调）。
+ * ACTION_POWER_DISCONNECTED 映射为 BATTERY_DISCHARGING（掉电），不误报为开始充电。
+ */
+internal fun powerActionToSystemEvent(action: String): SystemEvent? = when (action) {
+    Intent.ACTION_BATTERY_LOW ->
+        SystemEvent(SystemEventType.BATTERY_LOW, "battery", payload = mapOf("level" to "15"))
+    Intent.ACTION_POWER_CONNECTED ->
+        SystemEvent(SystemEventType.BATTERY_CHARGING, "battery", payload = mapOf("charging" to "true"))
+    Intent.ACTION_POWER_DISCONNECTED ->
+        SystemEvent(SystemEventType.BATTERY_DISCHARGING, "battery", payload = mapOf("charging" to "false"))
+    else -> null
+}
+
+// ============================================================
 // SMS 事件 Hook
 // ============================================================
 
@@ -44,7 +76,7 @@ class SmsEventHook : SystemHook {
                 }
             }
         }
-        context.registerReceiver(receiver, filter, Context.RECEIVER_EXPORTED)
+        context.registerReceiver(receiver, filter, SYSTEM_RECEIVER_FLAGS.getValue(name))
     }
 
     override fun unregister(context: Context) {
@@ -89,7 +121,7 @@ class CallEventHook : SystemHook {
                 }
             }
         }
-        context.registerReceiver(receiver, filter, Context.RECEIVER_EXPORTED)
+        context.registerReceiver(receiver, filter, SYSTEM_RECEIVER_FLAGS.getValue(name))
     }
 
     override fun unregister(context: Context) {
@@ -135,7 +167,7 @@ class NotificationEventHook : SystemHook {
                     payload = mapOf("package" to pkg)))
             }
         }
-        context.registerReceiver(receiver, filter, Context.RECEIVER_EXPORTED)
+        context.registerReceiver(receiver, filter, SYSTEM_RECEIVER_FLAGS.getValue(name))
     }
 
     override fun unregister(context: Context) {
@@ -152,7 +184,7 @@ class BatteryEventHook : SystemHook {
 
     override val name = "battery"
     override val description = "监听电量变化"
-    override val eventTypes = listOf(SystemEventType.BATTERY_LOW, SystemEventType.BATTERY_CHARGING)
+    override val eventTypes = listOf(SystemEventType.BATTERY_LOW, SystemEventType.BATTERY_CHARGING, SystemEventType.BATTERY_DISCHARGING)
 
     private var receiver: BroadcastReceiver? = null
 
@@ -164,20 +196,11 @@ class BatteryEventHook : SystemHook {
         }
         receiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context, intent: Intent) {
-                when (intent.action) {
-                    Intent.ACTION_BATTERY_LOW ->
-                        callback(SystemEvent(SystemEventType.BATTERY_LOW, "battery",
-                            payload = mapOf("level" to "15")))
-                    Intent.ACTION_POWER_CONNECTED ->
-                        callback(SystemEvent(SystemEventType.BATTERY_CHARGING, "battery",
-                            payload = mapOf("charging" to "true")))
-                    Intent.ACTION_POWER_DISCONNECTED ->
-                        callback(SystemEvent(SystemEventType.BATTERY_CHARGING, "battery",
-                            payload = mapOf("charging" to "false")))
-                }
+                val event = intent.action?.let(::powerActionToSystemEvent) ?: return
+                callback(event)
             }
         }
-        context.registerReceiver(receiver, filter, Context.RECEIVER_EXPORTED)
+        context.registerReceiver(receiver, filter, SYSTEM_RECEIVER_FLAGS.getValue(name))
     }
 
     override fun unregister(context: Context) {
@@ -213,7 +236,7 @@ class ScreenEventHook : SystemHook {
                 callback(SystemEvent(type, "screen"))
             }
         }
-        context.registerReceiver(receiver, filter, Context.RECEIVER_EXPORTED)
+        context.registerReceiver(receiver, filter, SYSTEM_RECEIVER_FLAGS.getValue(name))
     }
 
     override fun unregister(context: Context) {
@@ -254,7 +277,7 @@ class AppInstallEventHook : SystemHook {
                     payload = mapOf("package" to pkg)))
             }
         }
-        context.registerReceiver(receiver, filter, Context.RECEIVER_EXPORTED)
+        context.registerReceiver(receiver, filter, SYSTEM_RECEIVER_FLAGS.getValue(name))
     }
 
     override fun unregister(context: Context) {

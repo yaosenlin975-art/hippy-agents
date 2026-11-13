@@ -24,6 +24,7 @@ enum class SystemEventType(
     NOTIFICATION_REMOVED("通知移除", 0),
     BATTERY_LOW("电量低", 600_000),
     BATTERY_CHARGING("充电中", 600_000),
+    BATTERY_DISCHARGING("充电结束", 600_000),
     CALENDAR_EVENT("日历事件", 300_000),
     APP_INSTALLED("APP 安装", 10_000),
     APP_UNINSTALLED("APP 卸载", 10_000),

@@ -20,8 +20,13 @@ class SystemEventDispatcher(
     private val sessionStore: SessionStore
 ) : SystemEventCallback {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val eventGate = SystemEventGate(maxConcurrent = 1)
 
     override fun onEvent(event: SystemEvent) {
+        if (!eventGate.tryEnter()) {
+            Timber.w("SystemHook: drop ${event.type}, another system-event turn is running")
+            return
+        }
         scope.launch {
             try {
                 val defaultProfile = agentRegistry.getDefaultAgent()
@@ -48,11 +53,13 @@ class SystemEventDispatcher(
                 Timber.d("System event ${event.type} dispatched to agent")
             } catch (e: Exception) {
                 Timber.e(e, "Failed to handle system event: ${event.type}")
+            } finally {
+                eventGate.exit()
             }
         }
     }
 
-    private fun buildEventPrompt(event: SystemEvent): String {
+    internal fun buildEventPrompt(event: SystemEvent): String {
         return when (event.type) {
             SystemEventType.SMS_RECEIVED -> {
                 val sender = event.payload["sender"] ?: "unknown"
@@ -70,6 +77,7 @@ class SystemEventDispatcher(
             }
             SystemEventType.BATTERY_LOW -> "电量低，请判断是否需要采取行动。"
             SystemEventType.BATTERY_CHARGING -> "设备开始充电。"
+            SystemEventType.BATTERY_DISCHARGING -> "设备已断开电源，停止充电。"
             SystemEventType.CALENDAR_EVENT -> "日历事件即将开始。"
             SystemEventType.APP_INSTALLED -> {
                 val pkg = event.payload["package"] ?: "unknown"
