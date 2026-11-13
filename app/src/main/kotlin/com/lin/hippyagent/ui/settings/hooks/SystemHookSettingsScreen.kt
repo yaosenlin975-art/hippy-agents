@@ -67,7 +67,7 @@ class SystemHookViewModel(
 
     fun refresh(context: Context) {
         viewModelScope.launch {
-            withContext(Dispatchers.Main) {
+            val state = withContext(Dispatchers.IO) {
                 val statuses = mutableMapOf<SystemEventType, HookStatus>()
                 val hooks = hookManager.getRegisteredHooks()
                 for (hook in hooks) {
@@ -81,13 +81,14 @@ class SystemHookViewModel(
                     }
                 }
                 val (silentEnabled, startMin, endMin) = hookManager.eventFilter.getSilentConfig()
-                _uiState.value = HookUiState(
+                HookUiState(
                     hookStatuses = statuses,
                     silentEnabled = silentEnabled,
                     silentStartHour = startMin / 60,
                     silentEndHour = endMin / 60
                 )
             }
+            _uiState.value = state
         }
     }
 
@@ -203,11 +204,6 @@ fun SystemHookSettingsScreen(
                                 )
                             }
                         }
-                        Switch(
-                            checked = isEnabled,
-                            onCheckedChange = { },
-                            enabled = hasPermission
-                        )
                     }
                 }
             }
