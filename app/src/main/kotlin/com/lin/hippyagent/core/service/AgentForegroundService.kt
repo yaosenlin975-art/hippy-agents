@@ -29,6 +29,35 @@ class AgentForegroundService : Service() {
         const val ACTION_STOP = "com.lin.hippyagent.action.STOP_AGENT"
         const val ACTION_REFRESH_NOTIFICATION = "com.lin.hippyagent.action.REFRESH_NOTIFICATION"
         const val EXTRA_AGENT_ID = "agent_id"
+        const val DEFAULT_AGENT_ID = "default"
+
+        /**
+         * onStartCommand 的启动计划。
+         * @param ensureForeground 入口是否必须补 startForeground（5s 前台通知时限）
+         * @param returnSticky 返回 START_STICKY 还是 START_NOT_STICKY
+         */
+        data class StartCommandPlan(
+            val ensureForeground: Boolean,
+            val returnSticky: Boolean,
+        )
+
+        /**
+         * 启动计划决策（纯函数，不触 Android API，供 JVM 单测直接断言）：
+         * - null（START_STICKY 粘性重启）：必须补 startForeground，且仍返回 START_STICKY
+         * - ACTION_START：有 agentId 补前台；缺 agentId 不补前台且返回 START_NOT_STICKY（无法知道给谁跑）
+         * - ACTION_STOP：不补前台（stopSelf 即将销毁），返回 START_NOT_STICKY
+         * - ACTION_REFRESH_NOTIFICATION：经 startForegroundService 进来，必须补前台，返回 START_NOT_STICKY
+         * - 未知 action：维持 START_STICKY，不补前台
+         */
+        fun resolveStartCommand(action: String?, hasAgentId: Boolean): StartCommandPlan = when (action) {
+            null -> StartCommandPlan(ensureForeground = true, returnSticky = true)
+            ACTION_START ->
+                if (hasAgentId) StartCommandPlan(ensureForeground = true, returnSticky = true)
+                else StartCommandPlan(ensureForeground = false, returnSticky = false)
+            ACTION_STOP -> StartCommandPlan(ensureForeground = false, returnSticky = false)
+            ACTION_REFRESH_NOTIFICATION -> StartCommandPlan(ensureForeground = true, returnSticky = false)
+            else -> StartCommandPlan(ensureForeground = false, returnSticky = true)
+        }
 
         /** 前台服务运行状态。onCreate 置 true，onDestroy 置 false。供 TileService / Widget 查询。 */
         @Volatile
@@ -49,10 +78,9 @@ class AgentForegroundService : Service() {
         }
 
         fun stop(context: Context) {
-            val intent = Intent(context, AgentForegroundService::class.java).apply {
-                action = ACTION_STOP
-            }
-            context.startService(intent)
+            // 用 stopService 而不是 startService：Android O+ 后台 startService 会抛 IllegalStateException，
+            // 且 ACTION_STOP 走 startForegroundService 会触发「未在 5s 内 startForeground」的崩溃判定。
+            context.stopService(Intent(context, AgentForegroundService::class.java))
         }
 
         /** 切换运行状态：运行中→停止，停止→启动（用 default agentId） */
@@ -82,30 +110,33 @@ class AgentForegroundService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        when (intent?.action) {
-            ACTION_START -> {
-                val agentId = intent.getStringExtra(EXTRA_AGENT_ID) ?: return START_NOT_STICKY
-                runningAgentId = agentId
-                // 同步路径：用 fallback 立即 startForeground（避免主线程阻塞 / ANR）
-                startForeground(NOTIFICATION_ID, buildSimpleFallbackNotification(agentId))
-                // 异步刷新为 enhanced 通知（含 model / cron 多行）
-                launchRefreshEnhanced(agentId)
-                Timber.i("Agent foreground service started for: $agentId")
+        val action = intent?.action
+        // 只有 ACTION_START 从 intent 读 agentId；粘性重启 / REFRESH 用 runningAgentId 兜底
+        val agentIdExtra: String? = if (action == ACTION_START) intent?.getStringExtra(EXTRA_AGENT_ID) else null
+        val plan = resolveStartCommand(action, agentIdExtra != null)
+        if (plan.ensureForeground) {
+            // 入口统一补 startForeground（同步 fallback，避免主线程阻塞 / ANR）：
+            // 粘性重启 / START / REFRESH 都必须在 5s 内出前台通知，
+            // 否则系统判 ForegroundServiceDidNotStartInTimeException。
+            val agentId = agentIdExtra ?: runningAgentId ?: DEFAULT_AGENT_ID
+            runningAgentId = agentId
+            startForeground(NOTIFICATION_ID, buildSimpleFallbackNotification(agentId))
+            // 异步刷新为 enhanced 通知（含 model / cron 多行）
+            launchRefreshEnhanced(agentId)
+            if (action == null) {
+                Timber.i("Agent foreground service restored after sticky restart: $agentId")
+            } else {
+                Timber.i("Agent foreground service foreground ensured: action=$action agentId=$agentId")
             }
+        }
+        when (action) {
             ACTION_STOP -> {
                 stopSelf()
                 Timber.i("Agent foreground service stopped")
-                return START_NOT_STICKY
             }
-            ACTION_REFRESH_NOTIFICATION -> {
-                val agentId = runningAgentId ?: "default"
-                // 维持前台状态（避免 race：refreshNotification 期间服务被降级）
-                startForeground(NOTIFICATION_ID, buildSimpleFallbackNotification(agentId))
-                launchRefreshEnhanced(agentId)
-                return START_NOT_STICKY
-            }
+            else -> Unit
         }
-        return START_STICKY
+        return if (plan.returnSticky) START_STICKY else START_NOT_STICKY
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
