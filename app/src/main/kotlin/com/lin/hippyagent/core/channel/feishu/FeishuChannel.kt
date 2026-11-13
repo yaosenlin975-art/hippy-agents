@@ -36,6 +36,13 @@ class FeishuChannel(
     private var connected = false
     private var pollJob: Job? = null
     private var lastMessageId: String = ""
+    /** create_time 水位线（毫秒）：只处理不早于它的消息，避免重复推送。 */
+    private var watermarkMs: Long = 0L
+    private var watermarkInitialized = false
+    /** 本次启动（连接）时刻：首轮轮询不补发早于它的历史消息。 */
+    private val pollStartTimeMs = System.currentTimeMillis()
+    /** 已处理 message_id 有界集合，用于兜住服务端返回乱序导致的重复。 */
+    private val processedMessageIds = LinkedHashSet<String>()
     private val scope = CoroutineScope(Dispatchers.IO)
 
     override suspend fun sendMessage(message: ChannelMessage): Result<Unit> = runCatching {
@@ -101,24 +108,39 @@ class FeishuChannel(
                     val result = apiClient.listMessages(chatId)
                     if (result.isSuccess) {
                         val items = result.getOrDefault(emptyList())
-                        for (item in items) {
-                            if (item.message_id.isNotEmpty() && item.message_id != lastMessageId) {
-                                lastMessageId = item.message_id
-                                val senderId = item.sender?.sender_id?.open_id ?: item.sender?.sender_id?.user_id ?: ""
-                                val channelMessage = ChannelMessage(
-                                    content = extractText(item.content),
-                                    senderId = senderId,
-                                    sessionId = item.chat_id,
-                                    metadata = mapOf(
-                                        "messageId" to item.message_id,
-                                        "chatId" to item.chat_id,
-                                        "msgType" to item.msg_type
-                                    ),
-                                    timestamp = item.create_time.toLongOrNull() ?: System.currentTimeMillis()
-                                )
-                                _messageFlow.emit(channelMessage)
-                                lastActivityTime = System.currentTimeMillis()
+                        if (!watermarkInitialized) {
+                            // 首轮：只在本次启动之后产生的消息才算新消息，不补发历史
+                            watermarkMs = maxOf(watermarkMs, pollStartTimeMs)
+                            watermarkInitialized = true
+                        }
+                        for (item in selectNewMessages(items, watermarkMs, processedMessageIds)) {
+                            processedMessageIds.add(item.message_id)
+                            if (processedMessageIds.size > MAX_PROCESSED_IDS) {
+                                val iterator = processedMessageIds.iterator()
+                                repeat(processedMessageIds.size - MAX_PROCESSED_IDS) {
+                                    if (iterator.hasNext()) {
+                                        iterator.next()
+                                        iterator.remove()
+                                    }
+                                }
                             }
+                            lastMessageId = item.message_id
+                            val createTime = item.create_time.toLongOrNull() ?: 0L
+                            if (createTime > watermarkMs) watermarkMs = createTime
+                            val senderId = item.sender?.sender_id?.open_id ?: item.sender?.sender_id?.user_id ?: ""
+                            val channelMessage = ChannelMessage(
+                                content = extractText(item.content),
+                                senderId = senderId,
+                                sessionId = item.chat_id,
+                                metadata = mapOf(
+                                    "messageId" to item.message_id,
+                                    "chatId" to item.chat_id,
+                                    "msgType" to item.msg_type
+                                ),
+                                timestamp = item.create_time.toLongOrNull() ?: System.currentTimeMillis()
+                            )
+                            _messageFlow.emit(channelMessage)
+                            lastActivityTime = System.currentTimeMillis()
                         }
                     } else {
                         Timber.w(result.exceptionOrNull(), "Feishu poll failed")
@@ -147,3 +169,23 @@ class FeishuChannel(
         }
     }
 }
+
+/** 已处理 message_id 集合上限，超出后按插入顺序淘汰最旧。 */
+private const val MAX_PROCESSED_IDS = 200
+
+/**
+ * 选出本轮需要推送的新消息：不在已处理集合里、且 create_time 不早于水位线。
+ * 同批重复 message_id 只保留一次；结果按 create_time 升序，保证乱序返回时也按时间顺序推送。
+ */
+internal fun selectNewMessages(
+    items: List<FeishuMessageItem>,
+    watermarkMs: Long,
+    seen: Set<String>
+): List<FeishuMessageItem> = items
+    .filter {
+        it.message_id.isNotEmpty() &&
+            it.message_id !in seen &&
+            (it.create_time.toLongOrNull() ?: 0L) >= watermarkMs
+    }
+    .distinctBy { it.message_id }
+    .sortedBy { it.create_time.toLongOrNull() ?: 0L }

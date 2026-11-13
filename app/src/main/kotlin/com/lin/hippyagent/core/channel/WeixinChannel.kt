@@ -180,10 +180,7 @@ class WeixinChannel(
             throw RuntimeException("Missing to_user_id or context_token")
         }
         val resp = client.sendText(toUserId, message.content, contextToken)
-        val ret = resp.optInt("ret", -1)
-        if (ret != 0) {
-            Timber.w("weixin send rejected: ret=$ret errcode=${resp.optInt("errcode", -1)}")
-        }
+        requireWeixinSendAccepted(resp)
         lastActivityTime = System.currentTimeMillis()
         _messageFlow.emit(message)
     }
@@ -275,7 +272,7 @@ class WeixinChannel(
             val msgType = msg.optInt("message_type", 0)
             if (msgType != 1) return
 
-            val dedupKey = contextToken.ifEmpty { "${fromUserId}_${msg.optString("msg_id", "")}" }
+            val dedupKey = weixinDedupKey(msg)
             if (dedupKey.isNotEmpty() && processedIds.contains(dedupKey)) return
             if (dedupKey.isNotEmpty()) {
                 processedIds.add(dedupKey)
@@ -355,5 +352,24 @@ class WeixinChannel(
         } catch (e: Exception) {
             Timber.w(e, "weixin: failed to save token file")
         }
+    }
+}
+
+/**
+ * 微信消息去重键：优先 msg_id；缺失时退化为 fromUser + create_time。
+ * context_token 是会话级回复令牌（同一用户多条消息共用），不能当消息 id 用。
+ */
+internal fun weixinDedupKey(msg: JSONObject): String {
+    val msgId = msg.optString("msg_id", "")
+    if (msgId.isNotEmpty()) return msgId
+    val fromUserId = msg.optString("from_user_id", "")
+    return "${fromUserId}_${msg.optLong("create_time", 0L)}"
+}
+
+/** 平台返回 ret != 0 时抛异常，让 sendMessage 的 runCatching 落到 Result.failure。 */
+internal fun requireWeixinSendAccepted(resp: JSONObject) {
+    val ret = resp.optInt("ret", -1)
+    if (ret != 0) {
+        throw RuntimeException("weixin send rejected: ret=$ret errcode=${resp.optInt("errcode", -1)}")
     }
 }
