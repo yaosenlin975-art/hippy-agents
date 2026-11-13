@@ -17,6 +17,7 @@ import com.lin.hippyagent.core.memory.commonmemory.EvidenceKind
 import com.lin.hippyagent.core.memory.commonmemory.MemoryRepository
 import com.lin.hippyagent.core.memory.commonmemory.CommonMemoryEntry
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
@@ -57,6 +58,11 @@ class DreamMemoryManager(
     }
 
     private val json = Json { prettyPrint = true; ignoreUnknownKeys = true }
+
+    /** DreamScreen 六项落盘配置（DreamSettingsStore）；读取失败回退默认值 */
+    private suspend fun dreamSettings(): DreamSettings =
+        runCatching { DreamSettingsStore.getInstance(context).settingsFlow.first() }
+            .getOrDefault(DreamSettings())
 
     @Serializable
     data class DreamState(
@@ -104,7 +110,7 @@ class DreamMemoryManager(
             }
 
             cleanupOldBackups()
-            cleanupOldDailyMemories()
+            cleanupOldDailyMemories(dreamSettings().retentionDays)
             cleanupExpiredUploadFacts()
 
             val dreamState = updateDreamState(phase = "light")
@@ -212,7 +218,7 @@ class DreamMemoryManager(
             }
 
             cleanupOldBackups()
-            cleanupOldDailyMemories()
+            cleanupOldDailyMemories(dreamSettings().retentionDays)
 
             val dreamState = updateDreamState(phase = "deep")
 
@@ -323,7 +329,7 @@ class DreamMemoryManager(
             }
 
             cleanupOldBackups()
-            cleanupOldDailyMemories()
+            cleanupOldDailyMemories(dreamSettings().retentionDays)
 
             val dreamState = updateDreamState(phase = "rem")
 

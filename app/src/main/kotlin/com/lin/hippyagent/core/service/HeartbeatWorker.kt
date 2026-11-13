@@ -45,7 +45,7 @@ class ScheduledDreamWorker(
     companion object {
         private const val TAG_PREFIX = "dream_"
 
-        fun scheduleDream(
+        suspend fun scheduleDream(
             context: Context,
             agentId: String,
             cronExpression: String

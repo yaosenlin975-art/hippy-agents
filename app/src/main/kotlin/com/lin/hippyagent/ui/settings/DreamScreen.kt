@@ -1,5 +1,6 @@
 package com.lin.hippyagent.ui.settings
 
+import android.app.Application
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -24,10 +25,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -41,21 +39,41 @@ import com.lin.hippyagent.R
 import com.lin.hippyagent.core.agent.session.AppDatabase
 import com.lin.hippyagent.core.agent.session.DreamHistoryEntity
 import com.lin.hippyagent.core.memory.DreamMemoryManager
+import com.lin.hippyagent.core.memory.DreamScheduler
+import com.lin.hippyagent.core.memory.DreamSettings
+import com.lin.hippyagent.core.memory.DreamSettingsStore
 import com.lin.hippyagent.core.skill.curator.CuratorEngine
 import com.lin.hippyagent.core.skill.curator.CuratorSkillManifest
 import com.lin.hippyagent.ui.components.HippyTopBar
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import timber.log.Timber
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+/** DreamScreen 配置区 UI 状态；间隔/保留天数为文本框输入，非法输入保留旧落盘值 */
+data class DreamSettingsUiState(
+    val dreamEnabled: Boolean = true,
+    val dreamIntervalHours: String = "24",
+    val dreamOnCharge: Boolean = true,
+    val dreamOnWifi: Boolean = true,
+    val dreamOnIdle: Boolean = true,
+    val retentionDays: String = "30",
+)
+
 class DreamViewModel(
     private val dreamManager: DreamMemoryManager,
-    private val database: AppDatabase
+    private val database: AppDatabase,
+    private val settingsStore: DreamSettingsStore,
+    private val application: Application
 ) : ViewModel() {
     private val _history = MutableStateFlow<List<DreamHistoryEntity>>(emptyList())
     val history: StateFlow<List<DreamHistoryEntity>> = _history
@@ -69,8 +87,14 @@ class DreamViewModel(
     private val _curatorStats = MutableStateFlow<Triple<Int, Int, Int>>(Triple(0, 0, 0))
     val curatorStats: StateFlow<Triple<Int, Int, Int>> = _curatorStats
 
+    private val _settings = MutableStateFlow(DreamSettingsUiState())
+    val settings: StateFlow<DreamSettingsUiState> = _settings
+
+    private var settingsPersistJob: Job? = null
+
     init {
         loadHistory()
+        loadSettings()
     }
 
     fun loadHistory() {
@@ -96,6 +120,72 @@ class DreamViewModel(
             _triggering.value = false
         }
     }
+
+    private fun loadSettings() {
+        viewModelScope.launch {
+            val s = runCatching { settingsStore.settingsFlow.first() }.getOrNull() ?: return@launch
+            _settings.value = DreamSettingsUiState(
+                dreamEnabled = s.dreamEnabled,
+                dreamIntervalHours = s.dreamIntervalHours.toString(),
+                dreamOnCharge = s.dreamOnCharge,
+                dreamOnWifi = s.dreamOnWifi,
+                dreamOnIdle = s.dreamOnIdle,
+                retentionDays = s.retentionDays.toString()
+            )
+        }
+    }
+
+    fun setDreamEnabled(value: Boolean) {
+        _settings.update { it.copy(dreamEnabled = value) }
+        persistSettings()
+    }
+
+    fun setDreamIntervalHours(value: String) {
+        _settings.update { it.copy(dreamIntervalHours = value.filter { c -> c.isDigit() }.take(4)) }
+        persistSettings()
+    }
+
+    fun setDreamOnCharge(value: Boolean) {
+        _settings.update { it.copy(dreamOnCharge = value) }
+        persistSettings()
+    }
+
+    fun setDreamOnWifi(value: Boolean) {
+        _settings.update { it.copy(dreamOnWifi = value) }
+        persistSettings()
+    }
+
+    fun setDreamOnIdle(value: Boolean) {
+        _settings.update { it.copy(dreamOnIdle = value) }
+        persistSettings()
+    }
+
+    fun setRetentionDays(value: String) {
+        _settings.update { it.copy(retentionDays = value.filter { c -> c.isDigit() }.take(4)) }
+        persistSettings()
+    }
+
+    /** 落盘后重放调度：DreamScheduler 按 DreamSettingsStore 当前值重排/取消周期任务 */
+    private fun persistSettings() {
+        settingsPersistJob?.cancel()
+        settingsPersistJob = viewModelScope.launch {
+            delay(400) // 文本输入去抖
+            val s = _settings.value
+            runCatching {
+                settingsStore.update(
+                    dreamEnabled = s.dreamEnabled,
+                    intervalHours = s.dreamIntervalHours.toIntOrNull(),
+                    onCharge = s.dreamOnCharge,
+                    onWifi = s.dreamOnWifi,
+                    onIdle = s.dreamOnIdle,
+                    retentionDays = s.retentionDays.toIntOrNull()
+                )
+                DreamScheduler.schedule(application)
+            }.onFailure { e ->
+                Timber.e(e, "Failed to persist dream settings")
+            }
+        }
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -106,17 +196,12 @@ fun DreamScreen(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    var dreamEnabled by remember { mutableStateOf(false) }
-    var dreamIntervalHours by remember { mutableStateOf("24") }
-    var dreamOnCharge by remember { mutableStateOf(true) }
-    var dreamOnWifi by remember { mutableStateOf(true) }
-    var dreamOnIdle by remember { mutableStateOf(true) }
-    var retentionDays by remember { mutableStateOf("30") }
 
     val history by viewModel.history.collectAsStateWithLifecycle()
     val triggering by viewModel.triggering.collectAsStateWithLifecycle()
     val curatorSkills by viewModel.curatorSkills.collectAsStateWithLifecycle()
     val curatorStats by viewModel.curatorStats.collectAsStateWithLifecycle()
+    val settings by viewModel.settings.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
 
     val curatorEngine = org.koin.compose.koinInject<CuratorEngine>()
@@ -163,9 +248,9 @@ fun DreamScreen(
                             Text(stringResource(R.string.dream_enable_desc), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         Switch(
-                            checked = dreamEnabled,
+                            checked = settings.dreamEnabled,
                             onCheckedChange = { enabled ->
-                                dreamEnabled = enabled
+                                viewModel.setDreamEnabled(enabled)
                             }
                         )
                     }
@@ -178,11 +263,11 @@ fun DreamScreen(
                         Text(stringResource(R.string.dream_interval_hours), style = MaterialTheme.typography.bodyMedium)
                         Spacer(modifier = Modifier.height(8.dp))
                         OutlinedTextField(
-                            value = dreamIntervalHours,
-                            onValueChange = { dreamIntervalHours = it },
+                            value = settings.dreamIntervalHours,
+                            onValueChange = { viewModel.setDreamIntervalHours(it) },
                             modifier = Modifier.fillMaxWidth(),
                             singleLine = true,
-                            enabled = dreamEnabled
+                            enabled = settings.dreamEnabled
                         )
                     }
                 }
@@ -195,19 +280,19 @@ fun DreamScreen(
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(stringResource(R.string.dream_charge_only), style = MaterialTheme.typography.bodyMedium)
                             }
-                            Switch(checked = dreamOnCharge, onCheckedChange = { dreamOnCharge = it }, enabled = dreamEnabled)
+                            Switch(checked = settings.dreamOnCharge, onCheckedChange = { viewModel.setDreamOnCharge(it) }, enabled = settings.dreamEnabled)
                         }
                         Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(stringResource(R.string.dream_wifi_required), style = MaterialTheme.typography.bodyMedium)
                             }
-                            Switch(checked = dreamOnWifi, onCheckedChange = { dreamOnWifi = it }, enabled = dreamEnabled)
+                            Switch(checked = settings.dreamOnWifi, onCheckedChange = { viewModel.setDreamOnWifi(it) }, enabled = settings.dreamEnabled)
                         }
                         Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(stringResource(R.string.dream_idle_only), style = MaterialTheme.typography.bodyMedium)
                             }
-                            Switch(checked = dreamOnIdle, onCheckedChange = { dreamOnIdle = it }, enabled = dreamEnabled)
+                            Switch(checked = settings.dreamOnIdle, onCheckedChange = { viewModel.setDreamOnIdle(it) }, enabled = settings.dreamEnabled)
                         }
                     }
                 }
@@ -219,11 +304,11 @@ fun DreamScreen(
                         Text(stringResource(R.string.dream_retention_days), style = MaterialTheme.typography.bodyMedium)
                         Spacer(modifier = Modifier.height(8.dp))
                         OutlinedTextField(
-                            value = retentionDays,
-                            onValueChange = { retentionDays = it },
+                            value = settings.retentionDays,
+                            onValueChange = { viewModel.setRetentionDays(it) },
                             modifier = Modifier.fillMaxWidth(),
                             singleLine = true,
-                            enabled = dreamEnabled
+                            enabled = settings.dreamEnabled
                         )
                     }
                 }

@@ -9,6 +9,7 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.Data
+import kotlinx.coroutines.flow.first
 import timber.log.Timber
 import java.util.concurrent.TimeUnit
 
@@ -77,70 +78,81 @@ object DreamScheduler {
     private const val REM_WORK = "dream_rem_periodic"
     private const val ONETIME_WORK = "dream_now"
 
-    fun schedule(context: Context, config: DreamConfig = DreamConfig()) {
-        // Light — 每 6 小时，仅要求空闲
-        if (config.light.enabled) {
+    /**
+     * 按配置调度三阶段周期任务；config 为 null 时读取 DreamSettingsStore 落盘配置
+     * （DreamScreen 六项：启用开关 / 间隔 / 充电 / WiFi / 空闲；保留天数由 DreamMemoryManager 消费）。
+     */
+    suspend fun schedule(context: Context, config: DreamConfig? = null) {
+        val effective = config ?: DreamSettingsStore.getInstance(context)
+            .settingsFlow.first().toDreamConfig()
+
+        // Light — 仅要求空闲
+        if (effective.light.enabled) {
             val lightConstraints = Constraints.Builder()
-                .setRequiresDeviceIdle(true)
+                .setRequiresDeviceIdle(effective.execution.requireIdle)
                 .build()
 
             val lightRequest = PeriodicWorkRequestBuilder<DreamWorker>(
-                config.light.intervalHours.toLong(), TimeUnit.HOURS
+                effective.light.intervalHours.toLong(), TimeUnit.HOURS
             )
                 .setConstraints(lightConstraints)
                 .setInputData(Data.Builder().putString("phase", DreamPhase.LIGHT.name).build())
                 .build()
 
             WorkManager.getInstance(context).enqueueUniquePeriodicWork(
-                LIGHT_WORK, ExistingPeriodicWorkPolicy.KEEP, lightRequest
+                LIGHT_WORK, ExistingPeriodicWorkPolicy.UPDATE, lightRequest
             )
-            Timber.i("DreamScheduler: Light scheduled every ${config.light.intervalHours}h")
+            Timber.i("DreamScheduler: Light scheduled every ${effective.light.intervalHours}h")
         } else {
             WorkManager.getInstance(context).cancelUniqueWork(LIGHT_WORK)
         }
 
-        // Deep — 每 24 小时，要求充电+WiFi+空闲
-        if (config.deep.enabled) {
+        // Deep — 要求充电+WiFi+空闲
+        if (effective.deep.enabled) {
             val deepConstraints = Constraints.Builder()
-                .setRequiresCharging(true)
-                .setRequiresDeviceIdle(true)
-                .setRequiredNetworkType(NetworkType.CONNECTED)
+                .setRequiresCharging(effective.execution.requireCharging)
+                .setRequiresDeviceIdle(effective.execution.requireIdle)
+                .setRequiredNetworkType(
+                    if (effective.execution.requireWifi) NetworkType.CONNECTED else NetworkType.NOT_REQUIRED
+                )
                 .build()
 
             val deepRequest = PeriodicWorkRequestBuilder<DreamWorker>(
-                config.deep.intervalHours.toLong(), TimeUnit.HOURS
+                effective.deep.intervalHours.toLong(), TimeUnit.HOURS
             )
                 .setConstraints(deepConstraints)
                 .setInputData(Data.Builder().putString("phase", DreamPhase.DEEP.name).build())
                 .build()
 
             WorkManager.getInstance(context).enqueueUniquePeriodicWork(
-                DEEP_WORK, ExistingPeriodicWorkPolicy.KEEP, deepRequest
+                DEEP_WORK, ExistingPeriodicWorkPolicy.UPDATE, deepRequest
             )
-            Timber.i("DreamScheduler: Deep scheduled every ${config.deep.intervalHours}h")
+            Timber.i("DreamScheduler: Deep scheduled every ${effective.deep.intervalHours}h")
         } else {
             WorkManager.getInstance(context).cancelUniqueWork(DEEP_WORK)
         }
 
         // REM — 每 168 小时(7天)，要求充电+WiFi+空闲
-        if (config.rem.enabled) {
+        if (effective.rem.enabled) {
             val remConstraints = Constraints.Builder()
-                .setRequiresCharging(true)
-                .setRequiresDeviceIdle(true)
-                .setRequiredNetworkType(NetworkType.CONNECTED)
+                .setRequiresCharging(effective.execution.requireCharging)
+                .setRequiresDeviceIdle(effective.execution.requireIdle)
+                .setRequiredNetworkType(
+                    if (effective.execution.requireWifi) NetworkType.CONNECTED else NetworkType.NOT_REQUIRED
+                )
                 .build()
 
             val remRequest = PeriodicWorkRequestBuilder<DreamWorker>(
-                config.rem.intervalHours.toLong(), TimeUnit.HOURS
+                effective.rem.intervalHours.toLong(), TimeUnit.HOURS
             )
                 .setConstraints(remConstraints)
                 .setInputData(Data.Builder().putString("phase", DreamPhase.REM.name).build())
                 .build()
 
             WorkManager.getInstance(context).enqueueUniquePeriodicWork(
-                REM_WORK, ExistingPeriodicWorkPolicy.KEEP, remRequest
+                REM_WORK, ExistingPeriodicWorkPolicy.UPDATE, remRequest
             )
-            Timber.i("DreamScheduler: REM scheduled every ${config.rem.intervalHours}h")
+            Timber.i("DreamScheduler: REM scheduled every ${effective.rem.intervalHours}h")
         } else {
             WorkManager.getInstance(context).cancelUniqueWork(REM_WORK)
         }

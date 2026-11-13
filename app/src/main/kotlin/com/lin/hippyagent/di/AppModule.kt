@@ -200,7 +200,9 @@ val viewModelModule = module {
         )
         com.lin.hippyagent.ui.settings.DreamViewModel(
             dreamManager = dreamManager,
-            database = database
+            database = database,
+            settingsStore = com.lin.hippyagent.core.memory.DreamSettingsStore.getInstance(context),
+            application = get()
         )
     }
 
