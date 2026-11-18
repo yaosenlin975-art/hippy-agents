@@ -60,7 +60,7 @@ class PluginExecTimeoutTest {
 
         assertFalse("超时必须判失败", result.success)
         assertTrue("错误信息应含 timed out，实际 ${result.error}", result.error.orEmpty().contains("timed out"))
-        assertTrue("应在秒级返回，实际 ${elapsed}ms", elapsed < 2_500)
+        assertTrue("应在 1s 内返回超时，实际 ${elapsed}ms", elapsed < 1_000)
         cacheDir.deleteRecursively()
     }
 }
