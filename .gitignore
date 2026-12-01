@@ -68,5 +68,8 @@ docs/RELEASE_NOTES.md
 
 # 本地运行日志与临时产出
 /.logs/
+/.worktrees/
+/.agentboard/Docs/.index.json
+/.agentboard/Docs/.locks/
 AGENTS.md
 description.md
